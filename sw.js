@@ -1,15 +1,14 @@
-const CACHE_NAME = 'pdvr-loyalty-v3';
+const CACHE_NAME = 'pdvr-loyalty-v4';
 const APP_SHELL = [
   './',
   './index.html',
   './staff.html',
   './admin.html',
-  './app.js',
+  './app.js?v=4',
   './firebase-config.js',
   './manifest.webmanifest',
   './manifest-staff.webmanifest',
   './manifest-admin.webmanifest',
-  './icon.svg',
   './pdvr_logo-D3KNpztM.png'
 ];
 
@@ -35,7 +34,7 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin) return;
 
   event.respondWith(
-    fetch(event.request)
+    fetch(event.request, { cache: 'no-cache' })
       .then((response) => {
         const copy = response.clone();
         caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy)).catch(() => {});

@@ -386,8 +386,17 @@ let deferredInstallPrompt = null;
 // 6. PWA INSTALL & SERVICE WORKER
 // =========================================================================
 if ('serviceWorker' in navigator) {
+  let refreshing = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!refreshing) {
+      refreshing = true;
+      window.location.reload();
+    }
+  });
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('./sw.js').catch(() => {});
+    navigator.serviceWorker.register('./sw.js?v=4', { updateViaCache: 'none' }).then(reg => {
+      reg.update().catch(() => {});
+    }).catch(() => {});
   });
 }
 
@@ -1217,8 +1226,8 @@ window.addPaidStamp = async () => {
       const refAlreadyClaimed = shouldQualifyReferral && Boolean(referrer.cycleRefClaimed);
       const refPrevCount = shouldQualifyReferral ? Number(referrer.cycleRefCount || 0) : 0;
       const refNextCount = shouldQualifyReferral && !refAlreadyClaimed ? (refPrevCount + 1) : refPrevCount;
-      const grantBonusStamp = shouldQualifyReferral && !refAlreadyClaimed && refNextCount >= 3;
-      const countedInCycle = shouldQualifyReferral && !refAlreadyClaimed;
+      const grantBonusStamp = shouldQualifyReferral && !refAlreadyClaimed && refNextCount === 3;
+      const countedInCycle = shouldQualifyReferral && !refAlreadyClaimed && refNextCount <= 3;
       bonusGrantedToReferrer = grantBonusStamp;
 
       updatedCustomerSnapshot = {
@@ -2746,7 +2755,7 @@ function renderStaffPortal(root, nav, badge, subtitle) {
     return;
   }
 
-  subtitle.textContent = `${state.staffProfile.displayName} (${state.staffProfile.staffId})`;
+  subtitle.textContent = `${state.staffProfile.displayName} (${state.staffProfile.staffId}) • v4`;
   nav.classList.remove('hidden');
   nav.innerHTML = `
     <div class="max-w-md mx-auto grid grid-cols-4 gap-1 px-2 pt-1.5">
@@ -2920,7 +2929,7 @@ function renderAdminPortal(root, nav, badge, subtitle) {
     return;
   }
 
-  subtitle.textContent = `${state.staffProfile.displayName} • Management`;
+  subtitle.textContent = `${state.staffProfile.displayName} • Management • v4`;
   nav.classList.remove('hidden');
   nav.innerHTML = `
     <div class="max-w-2xl mx-auto grid grid-cols-6 gap-0.5 px-1.5 pt-1.5">
