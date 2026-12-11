@@ -1,10 +1,10 @@
-const CACHE_NAME = 'pdvr-loyalty-v5';
+const CACHE_NAME = 'pdvr-loyalty-v6';
 const APP_SHELL = [
   './',
   './index.html',
   './staff.html',
   './admin.html',
-  './app.js?v=5',
+  './app.js?v=6',
   './firebase-config.js',
   './manifest.webmanifest',
   './manifest-staff.webmanifest',
