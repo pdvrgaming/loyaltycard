@@ -14,7 +14,7 @@ Each portal has its own dedicated URL and PWA manifest so you can install **3 se
 
 ## Features
 
-- **Customer Portal:** Selfie capture (auto-compressed in browser), unique Member ID (`PDVR-1001`), scannable QR pass, `0/9` stamp tracker + banked free plays (no lost overflow stamps), gaming & stamp history, referral tracker (`PENDING` / `QUALIFIED`), WhatsApp & mobile share, offline-queued referral notifications, and PWA "Install" support.
+- **Customer Portal:** Selfie capture (auto-compressed in browser), Mobile Number + 4-digit Pass PIN protection (database-locked so other players cannot open your card by guessing an ID), unique Member ID (`PDVR-1001`), scannable QR pass, `0/9` stamp tracker + banked free plays (no lost overflow stamps), gaming & stamp history, referral tracker (`PENDING` / `QUALIFIED`), WhatsApp & mobile share, offline-queued referral notifications, and PWA "Install" support.
 - **Staff Booth:** Minimalistic User ID + PIN login, live camera QR scanner, Member ID / mobile lookup, customer photo verification, 1-tap `+1 Paid Play Stamp` & `Redeem Free Play`, shift activity log, and transaction Undo with audit reason.
 - **Admin HQ:** Minimalistic Admin login (with one-time **Owner First-Time Setup**), Add/Edit/Delete/Search members, Create/Disable/Remove Staff logins (no emails entered; no self-signup for employees), Top Referrers Leaderboard, 7-day play reports, printable stall QR codes, and CSV/JSON export & JSON import.
 

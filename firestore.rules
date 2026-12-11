@@ -8,80 +8,45 @@ service cloud.firestore {
     //
     // Collection: config
     // Document ID: "setup"
-    // Fields:
-    //   - adminInitialized: bool (required)
-    //   - defaultPlayPrice: number (optional, >= 0)
-    //   - updatedAt: string (required, ISO timestamp)
+    // Fields: adminInitialized (bool), defaultPlayPrice (number, optional), updatedAt (string)
     //
     // Collection: staffUsers
     // Document ID: Firebase Auth UID
-    // Fields:
-    //   - uid: string (required, matches document ID)
-    //   - staffId: string (required, 2..32 chars)
-    //   - displayName: string (required, 1..60 chars)
-    //   - role: string (required, "admin" | "staff")
-    //   - active: bool (required)
-    //   - createdAt: string (required)
+    // Fields: uid, staffId, displayName, role ("admin" | "staff"), active (bool), createdAt, updatedAt
     //
     // Collection: counters
     // Document ID: "main"
-    // Fields:
-    //   - nextMemberNumber: int (required, >= 1001)
+    // Fields: nextMemberNumber (int >= 1001)
     //
     // Collection: customers
     // Document ID: Member ID (e.g. "PDVR-1001")
     // Fields:
-    //   - id: string (required, matches document ID)
-    //   - name: string (required, 1..80 chars)
-    //   - nameLower: string (required, 1..80 chars)
-    //   - mobile: string (required, 10..15 chars)
-    //   - photo: string (required, <= 250000 chars)
-    //   - stamps: int (required, 0..8)
-    //   - bankedFreePlays: int (required, >= 0)
-    //   - freeReady: bool (required)
-    //   - freeRedeemed: int (required, >= 0)
-    //   - paidPlays: int (required, >= 0)
-    //   - referredBy: string or null (optional)
-    //   - referredByRewarded: bool (required)
-    //   - qualifiedReferrals: int (required, >= 0)
-    //   - referralsList: list (required, <= 500 items)
-    //   - recentHistory: list (required, <= 60 items)
-    //   - unreadPopups: list (required, <= 30 items)
-    //   - joined: string (required)
-    //   - updatedAt: string (required)
+    //   - id, ownerUid, name, nameLower, mobile, photo
+    //   - stamps (0..8), bankedFreePlays (>= 0), freeReady (bool), freeRedeemed (>= 0), paidPlays (>= 0)
+    //   - referredBy (string|null), referredByRewarded (bool), qualifiedReferrals (>= 0)
+    //   - referralsList (list), recentHistory (list), unreadPopups (list)
+    //   - joined, updatedAt
+    //
+    // Subcollection: customers/{memberId}/pendingReferrals/{refereeId}
+    // Fields: refereeId, refereeName, status ("PENDING"), joinedAt
+    //
+    // Collection: customerUidMap
+    // Document ID: Customer Firebase Auth UID
+    // Fields: uid, memberId, createdAt
+    //
+    // Collection: referralCodes
+    // Document ID: Member ID (e.g. "PDVR-1001")
+    // Fields: id, active (bool) — contains ZERO personal data
     //
     // Collection: transactions
-    // Document ID: Transaction ID (e.g. "TXN-...")
-    // Fields:
-    //   - id: string (required)
-    //   - customerId: string (required)
-    //   - customerName: string (required)
-    //   - type: string (required, "PAID_PLAY" | "FREE_REDEEMED" | "REFERRAL_BONUS" | "ADMIN_ADJUST" | "VOID")
-    //   - delta: string (required)
-    //   - stampChange: int (required)
-    //   - bankedChange: int (required)
-    //   - staffId: string (required)
-    //   - staffName: string (required)
-    //   - time: string (required)
-    //   - dayKey: string (required)
-    //   - undone: bool (required)
-    //   - undoneBy: string or null (optional)
-    //   - undoReason: string or null (optional)
-    //   - qualifiedReferrerId: string or null (optional)
+    // Document ID: Transaction ID
+    // Fields: id, customerId, customerName, type, delta, stampChange, bankedChange,
+    //         staffId, staffName, time, dayKey, undone, undoneBy, undoReason, undoneAt,
+    //         qualifiedReferrerId, note
     //
-    // Collection: stats
-    // Document ID: "summary"
-    // Fields: totalMembers, totalPaidPlays, totalFreeRedeemed, totalReferralBonuses (ints >= 0), updatedAt (string)
-    //
-    // Collection: stats_daily
-    // Document ID: YYYY-MM-DD
-    // Fields: dayKey (string), newSignups, paidPlays, freeRedeemed, referralBonuses (ints >= 0), updatedAt (string)
-    //
+    // Collection: stats / "summary" & stats_daily / YYYY-MM-DD
     // =========================================================================
 
-    // =========================================================================
-    // Helper Functions
-    // =========================================================================
     function isAuthenticated() {
       return request.auth != null;
     }
@@ -109,6 +74,12 @@ service cloud.firestore {
       return hasStaffRecord() &&
         (staffRecord().role == 'staff' || staffRecord().role == 'admin') &&
         staffRecord().active == true;
+    }
+
+    function isCustomerOwner(memberId) {
+      return isAuthenticated() &&
+        exists(/databases/$(database)/documents/customers/$(memberId)) &&
+        get(/databases/$(database)/documents/customers/$(memberId)).data.ownerUid == request.auth.uid;
     }
 
     function validStr(data, field, minLen, maxLen) {
@@ -155,13 +126,14 @@ service cloud.firestore {
           'joined', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'id', 'name', 'nameLower', 'mobile', 'photo',
+          'id', 'ownerUid', 'name', 'nameLower', 'mobile', 'photo',
           'stamps', 'bankedFreePlays', 'freeReady', 'freeRedeemed', 'paidPlays',
           'referredBy', 'referredByRewarded', 'qualifiedReferrals',
           'referralsList', 'recentHistory', 'unreadPopups',
           'joined', 'updatedAt'
         ]) &&
         data.id == memberId &&
+        (!('ownerUid' in data) || data.ownerUid == null || (data.ownerUid is string && data.ownerUid.size() <= 128)) &&
         validStr(data, 'name', 1, 80) &&
         validStr(data, 'nameLower', 1, 80) &&
         validStr(data, 'mobile', 10, 15) &&
@@ -232,7 +204,6 @@ service cloud.firestore {
     // Collection Rules
     // =========================================================================
 
-    // Config & one-time admin bootstrap check
     match /config/setup {
       allow read: if isAuthenticated();
       allow create: if isAuthenticated() &&
@@ -243,7 +214,6 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // Staff & Admin accounts (customers cannot list or read staff)
     match /staffUsers/{uid} {
       allow get: if isOwner(uid) || isAdmin();
       allow list: if isAdmin();
@@ -260,7 +230,6 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
-    // Atomic Member ID counter
     match /counters/main {
       allow read: if isAuthenticated();
       allow create: if isAuthenticated() &&
@@ -277,17 +246,17 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // Customer profiles, loyalty cards, and embedded history/notifications
+    // Customer profiles: ONLY the owning customer (ownerUid) or active Staff/Admin can read!
     match /customers/{memberId} {
-      allow get: if isAuthenticated();
-      // Customers can only query exact single/small lookups (limit <= 5); full list is Staff/Admin only
-      allow list: if isStaffOrAdmin() || (isAuthenticated() && request.query.limit <= 5);
+      allow get: if isStaffOrAdmin() || (isAuthenticated() && resource.data.ownerUid == request.auth.uid);
+      allow list: if isStaffOrAdmin();
 
       allow create: if isAuthenticated() &&
         isValidCustomer(request.resource.data, memberId) &&
         (
           isStaffOrAdmin() ||
           (
+            request.resource.data.ownerUid == request.auth.uid &&
             request.resource.data.stamps == 0 &&
             request.resource.data.bankedFreePlays == 0 &&
             request.resource.data.freeReady == false &&
@@ -301,29 +270,62 @@ service cloud.firestore {
       allow update: if isValidCustomer(request.resource.data, memberId) && (
         isStaffOrAdmin() ||
         (
-          // Customer dismissing their own unread popup notifications
           isAuthenticated() &&
+          resource.data.ownerUid == request.auth.uid &&
           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['unreadPopups', 'updatedAt'])
-        ) ||
-        (
-          // New customer registering with a referrer appends a single PENDING referral entry
-          isAuthenticated() &&
-          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['referralsList', 'updatedAt']) &&
-          request.resource.data.referralsList.size() == resource.data.referralsList.size() + 1
         )
       );
 
       allow delete: if isAdmin();
+
+      // Pending referrals subcollection (only owner & staff/admin can read; new signup can create PENDING)
+      match /pendingReferrals/{refereeId} {
+        allow read: if isStaffOrAdmin() || isCustomerOwner(memberId);
+        allow create: if isAuthenticated() &&
+          request.resource.data.keys().hasAll(['refereeId', 'refereeName', 'status', 'joinedAt']) &&
+          request.resource.data.keys().hasOnly(['refereeId', 'refereeName', 'status', 'joinedAt']) &&
+          request.resource.data.refereeId == refereeId &&
+          request.resource.data.status == 'PENDING' &&
+          validStr(request.resource.data, 'refereeName', 1, 80) &&
+          validStr(request.resource.data, 'joinedAt', 10, 40);
+        allow delete: if isStaffOrAdmin();
+        allow update: if false;
+      }
     }
 
-    // Transaction audit ledger (Staff & Admin only)
+    // Maps customer Auth UID -> Member ID (private to that user or Admin)
+    match /customerUidMap/{uid} {
+      allow get: if isOwner(uid) || isAdmin();
+      allow list: if false;
+      allow create: if (isOwner(uid) || isStaffOrAdmin()) &&
+        request.resource.data.keys().hasAll(['uid', 'memberId', 'createdAt']) &&
+        request.resource.data.keys().hasOnly(['uid', 'memberId', 'createdAt']) &&
+        request.resource.data.uid == uid &&
+        validStr(request.resource.data, 'memberId', 4, 24) &&
+        validStr(request.resource.data, 'createdAt', 10, 40);
+      allow update: if false;
+      allow delete: if isAdmin();
+    }
+
+    // Public referral code existence check (contains ZERO personal data)
+    match /referralCodes/{memberId} {
+      allow get: if isAuthenticated();
+      allow list: if false;
+      allow create: if isAuthenticated() &&
+        request.resource.data.keys().hasAll(['id', 'active']) &&
+        request.resource.data.keys().hasOnly(['id', 'active']) &&
+        request.resource.data.id == memberId &&
+        request.resource.data.active == true;
+      allow update: if isAdmin();
+      allow delete: if isAdmin();
+    }
+
     match /transactions/{txnId} {
       allow read: if isStaffOrAdmin();
       allow create, update: if isStaffOrAdmin() && isValidTransaction(request.resource.data, txnId);
       allow delete: if isAdmin();
     }
 
-    // Pre-aggregated summary & daily stats (keeps Admin dashboard under 8 reads!)
     match /stats/summary {
       allow read: if isStaffOrAdmin();
       allow create: if isValidStatsSummary(request.resource.data) && (
@@ -370,7 +372,6 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
-    // Default deny everything else
     match /{document=**} {
       allow read, write: if false;
     }

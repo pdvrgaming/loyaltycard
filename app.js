@@ -338,6 +338,8 @@ const state = {
   customerTab: resolvedMember ? 'CARD' : 'REGISTER', // 'CARD' | 'HISTORY' | 'REFERRALS' | 'REGISTER'
   customerPassId: resolvedMember || '',
   activeCustomer: null,
+  pendingReferrals: [],
+  pendingReferralsLoadedFor: '',
   regPhoto: '',
   regRefCode: refParam || '',
   customerUnsub: null,
@@ -538,7 +540,7 @@ async function checkSetupFlag() {
 }
 
 async function loadStaffProfile(user) {
-  if (!user || user.isAnonymous) {
+  if (!user || user.isAnonymous || (user.email && user.email.endsWith('@customer.pdvr.local'))) {
     state.staffProfile = null;
     return null;
   }
@@ -581,6 +583,11 @@ if (auth) {
       return;
     }
 
+    if (state.busy) {
+      state.authUser = user;
+      return;
+    }
+
     state.authError = '';
     state.authUser = user;
     // Skip config/setup read for customers (saves 1 Firestore read per customer visit)
@@ -588,11 +595,26 @@ if (auth) {
       await checkSetupFlag();
     }
     await loadStaffProfile(user);
-    state.authReady = true;
 
-    if (state.role === 'CUSTOMER' && state.customerPassId) {
-      subscribeToCustomerCard(state.customerPassId);
+    const isCustomerSession = !user.isAnonymous && user.email && user.email.endsWith('@customer.pdvr.local');
+    if (state.role === 'CUSTOMER') {
+      if (isCustomerSession) {
+        if (!state.customerPassId) {
+          try {
+            const mapSnap = await trackedGetDoc(doc(db, 'customerUidMap', user.uid));
+            if (mapSnap.exists()) state.customerPassId = mapSnap.data().memberId;
+          } catch {}
+        }
+        if (state.customerPassId) {
+          subscribeToCustomerCard(state.customerPassId);
+        }
+      } else {
+        // Anonymous visitor cannot read any customer card until signed in with Mobile + PIN
+        state.activeCustomer = null;
+      }
     }
+
+    state.authReady = true;
     render();
   });
 } else {
@@ -705,7 +727,8 @@ window.handleSignOut = async () => {
 // 9. CUSTOMER REALTIME LISTENER (1 Single Document — Minimal Reads!)
 // =========================================================================
 function subscribeToCustomerCard(memberId) {
-  if (!db || !memberId) return;
+  if (!db || !memberId || !state.authUser) return;
+  if (state.authUser.isAnonymous && !state.staffProfile) return;
   if (state.customerUnsub) {
     state.customerUnsub();
     state.customerUnsub = null;
@@ -722,7 +745,25 @@ function subscribeToCustomerCard(memberId) {
       state.activeCustomer = null;
       render();
     }
-  }, () => {});
+  }, (err) => {
+    if (err?.code === 'permission-denied') {
+      state.activeCustomer = null;
+      state.customerPassId = '';
+      try { localStorage.removeItem('pdvr_last_member_id'); } catch {}
+      showToast('error', 'Access Denied', 'Sign in with your Mobile Number and 4-digit Pass PIN to view this card.');
+      render();
+    }
+  });
+}
+
+async function loadMyPendingReferrals(memberId) {
+  if (!db || !memberId || state.pendingReferralsLoadedFor === memberId) return;
+  try {
+    const snaps = await trackedGetDocs(collection(db, 'customers', memberId, 'pendingReferrals'));
+    state.pendingReferrals = snaps.docs.map(d => d.data());
+    state.pendingReferralsLoadedFor = memberId;
+    render();
+  } catch {}
 }
 
 async function checkAndShowUnreadPopups() {
@@ -811,44 +852,61 @@ window.submitRegistration = async (e, isSelfRegister) => {
 
   const name = document.getElementById('reg-name').value.trim();
   const mobile = document.getElementById('reg-mobile').value.replace(/\D/g, '');
+  const pin = document.getElementById('reg-pin').value.trim();
   const rawRef = document.getElementById('reg-ref').value.trim();
   const refClean = rawRef.toUpperCase() === 'PDVR-' ? '' : normalizeMemberOrMobile(rawRef);
 
   if (!name) return showToast('error', 'Missing Name', 'Please enter full name.');
   if (mobile.length < 10) return showToast('error', 'Invalid Mobile', 'Enter a valid 10-digit mobile number.');
+  if (pin.length < 4) return showToast('error', 'PIN Required', 'Choose a 4-digit Pass PIN (minimum 4 characters).');
   if (!state.regPhoto) return showToast('error', 'Photo Required', 'Capture a selfie or upload a photo first.');
 
   state.busy = true;
   render();
 
   try {
-    // 1. Check duplicate mobile (1 read)
-    const dupSnap = await getDocs(query(collection(db, 'customers'), where('mobile', '==', mobile), limit(1)));
-    if (!dupSnap.empty) {
-      const existing = dupSnap.docs[0].data();
-      if (isSelfRegister) {
-        state.customerPassId = existing.id;
-        state.customerTab = 'CARD';
-        safeReplaceUrl(`member=${existing.id}`);
-        subscribeToCustomerCard(existing.id);
-        showToast('info', 'Existing Pass Found', `Welcome back, ${existing.name}! Loaded ${existing.id}.`);
-      } else {
-        showToast('error', 'Already Registered', `Mobile belongs to ${existing.name} (${existing.id}).`);
-      }
-      return;
-    }
-
-    // 2. Resolve optional referrer (1 read if entered)
-    let referrerDoc = null;
+    // 1. Resolve optional referrer safely via public referralCodes (zero personal data exposed)
+    let referrerId = null;
     if (refClean) {
-      referrerDoc = await findCustomerByIdOrMobile(refClean);
-      if (!referrerDoc) {
+      if (refClean.startsWith('PDVR-')) {
+        const refCodeSnap = await trackedGetDoc(doc(db, 'referralCodes', refClean));
+        if (refCodeSnap.exists()) referrerId = refClean;
+      } else if (state.staffProfile) {
+        const refCust = await findCustomerByIdOrMobile(refClean);
+        if (refCust) referrerId = refCust.id;
+      }
+      if (!referrerId) {
         showToast('error', 'Referrer Not Found', `No member found matching "${refClean}".`);
         return;
       }
     }
 
-    // 3. Atomic transaction for unique Member ID + new customer + PENDING referral + daily stats
+    // 2. Create Customer Auth account (Mobile + Pass PIN) for database-enforced card ownership
+    const custEmail = toInternalEmail(mobile, 'customer');
+    let ownerUid = '';
+    try {
+      if (isSelfRegister) {
+        const cred = await createUserWithEmailAndPassword(auth, custEmail, toInternalPin(pin));
+        ownerUid = cred.user.uid;
+      } else {
+        const cred = await createUserWithEmailAndPassword(secondaryAuth, custEmail, toInternalPin(pin));
+        ownerUid = cred.user.uid;
+        await signOut(secondaryAuth);
+      }
+    } catch (authErr) {
+      if (authErr?.code === 'auth/email-already-in-use') {
+        if (isSelfRegister) {
+          state.customerTab = 'CARD';
+          showToast('info', 'Number Already Registered', 'Sign in under My Card using your Mobile Number and 4-digit PIN.');
+        } else {
+          showToast('error', 'Already Registered', 'A pass already exists for this mobile number.');
+        }
+        return;
+      }
+      throw authErr;
+    }
+
+    // 3. Atomic transaction for Member ID + Customer + UID Map + Referral Code + Daily Stats
     const nowIso = new Date().toISOString();
     const dayKey = getDayKey();
     let createdId = '';
@@ -859,16 +917,9 @@ window.submitRegistration = async (e, isSelfRegister) => {
       const nextNum = counterSnap.exists() ? Number(counterSnap.data().nextMemberNumber) : 1001;
       createdId = `PDVR-${nextNum}`;
 
-      let freshReferrer = null;
-      let referrerRef = null;
-      if (referrerDoc) {
-        referrerRef = doc(db, 'customers', referrerDoc.id);
-        const rSnap = await tx.get(referrerRef);
-        if (rSnap.exists()) freshReferrer = rSnap.data();
-      }
-
       const newCustomer = {
         id: createdId,
+        ownerUid,
         name,
         nameLower: name.toLowerCase(),
         mobile,
@@ -878,7 +929,7 @@ window.submitRegistration = async (e, isSelfRegister) => {
         freeReady: false,
         freeRedeemed: 0,
         paidPlays: 0,
-        referredBy: freshReferrer ? freshReferrer.id : null,
+        referredBy: referrerId,
         referredByRewarded: false,
         qualifiedReferrals: 0,
         referralsList: [],
@@ -902,19 +953,22 @@ window.submitRegistration = async (e, isSelfRegister) => {
       }
 
       tx.set(doc(db, 'customers', createdId), newCustomer);
+      tx.set(doc(db, 'customerUidMap', ownerUid), {
+        uid: ownerUid,
+        memberId: createdId,
+        createdAt: nowIso
+      });
+      tx.set(doc(db, 'referralCodes', createdId), {
+        id: createdId,
+        active: true
+      });
 
-      // Add PENDING referral to referrer's embedded list (bonus added ONLY after 1st paid play)
-      if (freshReferrer && referrerRef) {
-        const updatedRefs = [...(freshReferrer.referralsList || []), {
+      if (referrerId) {
+        tx.set(doc(db, 'customers', referrerId, 'pendingReferrals', createdId), {
           refereeId: createdId,
           refereeName: name,
           status: 'PENDING',
-          joinedAt: nowIso,
-          qualifiedAt: null
-        }];
-        tx.update(referrerRef, {
-          referralsList: updatedRefs,
-          updatedAt: nowIso
+          joinedAt: nowIso
         });
       }
 
@@ -940,7 +994,7 @@ window.submitRegistration = async (e, isSelfRegister) => {
     state.regRefCode = '';
     state.adminMembersLoaded = false;
     state.adminOverviewLoaded = false;
-    trackFirebaseOps(referrerDoc ? 2 : 1, referrerDoc ? 5 : 4);
+    trackFirebaseOps(referrerId ? 2 : 1, referrerId ? 7 : 6);
 
     if (isSelfRegister) {
       state.customerPassId = createdId;
@@ -964,37 +1018,48 @@ window.submitRegistration = async (e, isSelfRegister) => {
   }
 };
 
-window.customerLookupPass = async (e) => {
+window.customerSignIn = async (e) => {
   e.preventDefault();
-  if (!db || state.busy) return;
-  const input = document.getElementById('lookup-pass-input').value;
+  if (!db || !auth || state.busy) return;
+  const mobile = document.getElementById('cust-login-mobile').value.replace(/\D/g, '');
+  const pin = document.getElementById('cust-login-pin').value.trim();
+  if (mobile.length < 10) return showToast('error', 'Invalid Mobile', 'Enter your registered 10-digit mobile number.');
+  if (pin.length < 4) return showToast('error', 'PIN Required', 'Enter your 4-digit Pass PIN.');
+
   state.busy = true;
   render();
   try {
-    const found = await findCustomerByIdOrMobile(input);
-    if (!found) {
-      return showToast('error', 'Pass Not Found', 'Check your Member ID or 10-digit mobile number.');
+    const cred = await signInWithEmailAndPassword(auth, toInternalEmail(mobile, 'customer'), toInternalPin(pin));
+    const mapSnap = await trackedGetDoc(doc(db, 'customerUidMap', cred.user.uid));
+    if (!mapSnap.exists()) {
+      await signOut(auth);
+      return showToast('error', 'Pass Not Found', 'No loyalty pass linked to this mobile number.');
     }
-    state.customerPassId = found.id;
+    const memberId = mapSnap.data().memberId;
+    state.customerPassId = memberId;
     state.customerTab = 'CARD';
-    safeReplaceUrl(`member=${found.id}`);
-    subscribeToCustomerCard(found.id);
-  } catch (err) {
-    showToast('error', 'Lookup Failed', err.message);
+    state.pendingReferralsLoadedFor = '';
+    safeReplaceUrl(`member=${memberId}`);
+    subscribeToCustomerCard(memberId);
+  } catch {
+    showToast('error', 'Sign In Failed', 'Incorrect Mobile Number or Pass PIN.');
   } finally {
     state.busy = false;
     render();
   }
 };
 
-window.switchCustomerPass = () => {
+window.switchCustomerPass = async () => {
   if (state.customerUnsub) {
     state.customerUnsub();
     state.customerUnsub = null;
   }
   state.customerPassId = '';
   state.activeCustomer = null;
+  state.pendingReferrals = [];
+  state.pendingReferralsLoadedFor = '';
   try { localStorage.removeItem('pdvr_last_member_id'); } catch {}
+  try { await signOut(auth); } catch {}
   safeReplaceUrl('');
   render();
 };
@@ -1230,6 +1295,7 @@ window.addPaidStamp = async () => {
           unreadPopups: refPopups,
           updatedAt: nowIso
         });
+        tx.delete(doc(db, 'customers', referrer.id, 'pendingReferrals', cust.id));
 
         tx.set(doc(db, 'transactions', bonusTxnId), {
           id: bonusTxnId,
@@ -1517,9 +1583,7 @@ window.confirmUndoTransaction = async (e, txnId) => {
       // If this paid play had qualified a referral bonus, reverse it too
       if (referrer && referrerRef) {
         const refRev = applyStampsToAccount(referrer.stamps || 0, referrer.bankedFreePlays || 0, -1);
-        const revList = (referrer.referralsList || []).map(item =>
-          item.refereeId === cust.id ? { ...item, status: 'PENDING', qualifiedAt: null } : item
-        );
+        const revList = (referrer.referralsList || []).filter(item => item.refereeId !== cust.id);
         tx.update(referrerRef, {
           stamps: refRev.stamps,
           bankedFreePlays: refRev.bankedFreePlays,
@@ -1537,6 +1601,12 @@ window.confirmUndoTransaction = async (e, txnId) => {
             note: reason
           }, ...(referrer.recentHistory || [])].slice(0, 40),
           updatedAt: nowIso
+        });
+        tx.set(doc(db, 'customers', referrer.id, 'pendingReferrals', cust.id), {
+          refereeId: cust.id,
+          refereeName: cust.name,
+          status: 'PENDING',
+          joinedAt: cust.joined || nowIso
         });
       }
 
@@ -1921,8 +1991,9 @@ window.confirmDeleteCustomer = (memberId, memberName) => {
     confirmLabel: 'Delete Permanently',
     danger: true,
     onConfirm: async () => {
-      await deleteDoc(doc(db, 'customers', memberId));
-      await setDoc(doc(db, 'stats', 'summary'), {
+      await trackedDeleteDoc(doc(db, 'customers', memberId));
+      try { await trackedDeleteDoc(doc(db, 'referralCodes', memberId)); } catch {}
+      await trackedSetDoc(doc(db, 'stats', 'summary'), {
         totalMembers: increment(-1),
         totalPaidPlays: increment(0),
         totalFreeRedeemed: increment(0),
@@ -1937,10 +2008,17 @@ window.confirmDeleteCustomer = (memberId, memberName) => {
 };
 
 window.viewCustomerDetailAdmin = async (memberId) => {
-  const snap = await getDoc(doc(db, 'customers', memberId));
+  const snap = await trackedGetDoc(doc(db, 'customers', memberId));
   if (!snap.exists()) return;
   const c = snap.data();
-  const refs = c.referralsList || [];
+  let pendingRows = [];
+  try {
+    const pSnap = await trackedGetDocs(collection(db, 'customers', memberId, 'pendingReferrals'));
+    pendingRows = pSnap.docs.map(d => d.data());
+  } catch {}
+  const qualRefs = c.referralsList || [];
+  const qualIds = new Set(qualRefs.map(r => r.refereeId));
+  const refs = [...pendingRows.filter(p => !qualIds.has(p.refereeId)), ...qualRefs];
   const hist = c.recentHistory || [];
   openModal(`
     <div class="space-y-4">
@@ -2078,7 +2156,7 @@ window.handleImportJSON = (input) => {
             if (!c.id) continue;
             const num = parseInt(String(c.id).replace('PDVR-', ''), 10);
             if (!isNaN(num) && num > maxNum) maxNum = num;
-            await setDoc(doc(db, 'customers', c.id), {
+            await trackedSetDoc(doc(db, 'customers', c.id), {
               ...c,
               nameLower: String(c.name || '').toLowerCase(),
               bankedFreePlays: c.bankedFreePlays ?? (c.freeReady ? 1 : 0),
@@ -2089,6 +2167,7 @@ window.handleImportJSON = (input) => {
               referredByRewarded: Boolean(c.referredByRewarded),
               updatedAt: new Date().toISOString()
             });
+            await trackedSetDoc(doc(db, 'referralCodes', c.id), { id: c.id, active: true });
           }
           await setDoc(doc(db, 'counters', 'main'), { nextMemberNumber: maxNum + 1 });
           state.adminMembersLoaded = false;
@@ -2324,7 +2403,7 @@ function renderLoyaltyCard(cust) {
 
       <div class="text-center">
         <button onclick="switchCustomerPass()" class="text-xs font-bold text-slate-500 hover:text-indigo-600 underline">
-          Switch / Find Another Loyalty Card
+          Sign Out / Switch Loyalty Card
         </button>
       </div>
     </div>
@@ -2366,6 +2445,12 @@ function renderRegistrationForm(isSelfRegister) {
       <div>
         <label class="text-xs font-bold text-slate-700 block mb-1">Mobile Number *</label>
         <input id="reg-mobile" type="tel" required placeholder="10-digit mobile number"
+          class="w-full bg-slate-50 border border-slate-300 rounded-xl px-4 py-3 text-sm focus:outline-none focus:border-indigo-500 focus:bg-white" />
+      </div>
+
+      <div>
+        <label class="text-xs font-bold text-slate-700 block mb-1">Create 4-Digit Pass PIN *</label>
+        <input id="reg-pin" type="password" inputmode="numeric" required minlength="4" maxlength="12" autocomplete="new-password" placeholder="4-digit PIN (protects your pass)"
           class="w-full bg-slate-50 border border-slate-300 rounded-xl px-4 py-3 text-sm focus:outline-none focus:border-indigo-500 focus:bg-white" />
       </div>
 
@@ -2424,13 +2509,23 @@ function renderCustomerPortal(root, nav, badge, subtitle) {
   if (!cust) {
     root.innerHTML = `
       ${renderAuthErrorBanner()}
-      <form onsubmit="customerLookupPass(event)" class="max-w-md mx-auto app-card rounded-3xl p-6 space-y-4 mt-4">
-        <h2 class="text-lg font-black text-slate-900">Open Your Loyalty Card</h2>
-        <p class="text-xs text-slate-500">Enter your Member ID (e.g. PDVR-1001) or your 10-digit mobile number.</p>
-        <input id="lookup-pass-input" type="text" required value="PDVR-" oninput="formatLoyaltyInput(this)"
-          class="w-full bg-slate-50 border border-slate-300 rounded-xl px-4 py-3 text-sm font-mono font-bold focus:outline-none focus:border-indigo-500 focus:bg-white" />
+      <form onsubmit="customerSignIn(event)" class="max-w-md mx-auto app-card rounded-3xl p-6 space-y-4 mt-4">
+        <div>
+          <h2 class="text-lg font-black text-slate-900">Sign In to Your Loyalty Card</h2>
+          <p class="text-xs text-slate-500 mt-0.5">Enter your registered Mobile Number and 4-digit Pass PIN.</p>
+        </div>
+        <div>
+          <label class="text-xs font-bold text-slate-700 block mb-1">Registered Mobile Number</label>
+          <input id="cust-login-mobile" type="tel" required autocomplete="tel" placeholder="10-digit mobile number"
+            class="w-full bg-slate-50 border border-slate-300 rounded-xl px-4 py-3 text-sm focus:outline-none focus:border-indigo-500 focus:bg-white" />
+        </div>
+        <div>
+          <label class="text-xs font-bold text-slate-700 block mb-1">4-Digit Pass PIN</label>
+          <input id="cust-login-pin" type="password" inputmode="numeric" required minlength="4" autocomplete="current-password" placeholder="Enter your Pass PIN"
+            class="w-full bg-slate-50 border border-slate-300 rounded-xl px-4 py-3 text-sm focus:outline-none focus:border-indigo-500 focus:bg-white" />
+        </div>
         <button type="submit" ${state.busy ? 'disabled' : ''} class="w-full py-3.5 rounded-2xl vr-gradient text-white font-black text-sm shadow-md">
-          ${state.busy ? 'Searching...' : 'View My Card'}
+          ${state.busy ? 'Signing In...' : 'Open My Card'}
         </button>
       </form>
       <div class="text-center mt-8 pb-4 text-[11px] font-semibold text-slate-400 space-x-3">
@@ -2478,8 +2573,12 @@ function renderCustomerPortal(root, nav, badge, subtitle) {
       </div>
     `;
   } else if (state.customerTab === 'REFERRALS') {
-    const refs = cust.referralsList || [];
-    const qualifiedCount = refs.filter(r => r.status === 'QUALIFIED').length;
+    loadMyPendingReferrals(cust.id);
+    const qualifiedRefs = cust.referralsList || [];
+    const qualifiedIds = new Set(qualifiedRefs.map(r => r.refereeId));
+    const pendingOnly = (state.pendingReferrals || []).filter(p => !qualifiedIds.has(p.refereeId));
+    const refs = [...pendingOnly, ...qualifiedRefs];
+    const qualifiedCount = qualifiedRefs.filter(r => r.status === 'QUALIFIED').length;
     const inviteUrl = getPortalUrl(`ref=${cust.id}`);
 
     root.innerHTML = `

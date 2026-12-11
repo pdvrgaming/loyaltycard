@@ -165,7 +165,7 @@ def build_portal_url(base_url: str, page_name: str) -> str:
 
 def wait_for_app_ready(page: Page, timeout_ms: int = 15000) -> None:
     page.wait_for_selector(
-        "#reg-name, #lookup-pass-input, #login-id, #setup-username, .bg-rose-50",
+        "#reg-name, #cust-login-mobile, #login-id, #setup-username, .bg-rose-50",
         state="visible",
         timeout=timeout_ms,
     )
@@ -282,29 +282,34 @@ def run_suite(base_url: str, headless: bool, slow_mo: int) -> List[CheckResult]:
         finally:
             page.close()
 
-        # Check 2: Customer Card Lookup (Mobile)
-        print("[QA] 2/5 Customer Card Lookup (Mobile 390x844)...", flush=True)
+        # Check 2: Customer Card Auth & Stranger Block (?member=PDVR-1003) (Mobile)
+        print("[QA] 2/5 Customer Pass Security & Login (Mobile 390x844)...", flush=True)
         t0 = time.time()
         c_errs, c_warns, h_errs = [], [], []
         page = mobile_ctx.new_page()
         attach_listeners(page, c_errs, c_warns, h_errs)
         try:
-            page.goto(base_url, wait_until="load", timeout=25000)
+            stranger_url = base_url.split("?")[0].rstrip("/") + "/?member=PDVR-1003"
+            page.goto(stranger_url, wait_until="load", timeout=25000)
             wait_for_app_ready(page)
-            show_live_step_banner(page, "QA 2/5: Card Lookup (Mobile)")
-            page.locator("#bottom-nav button", has_text="My Card").click()
-            page.wait_for_timeout(300)
-            lookup_visible = page.locator("#lookup-pass-input").is_visible()
-            if lookup_visible:
-                page.fill("#lookup-pass-input", "1001")
+            show_live_step_banner(page, "QA 2/5: Pass Security Check (?member=PDVR-1003)")
+            mobile_visible = page.locator("#cust-login-mobile").is_visible()
+            pin_visible = page.locator("#cust-login-pin").is_visible()
+            card_leaked = "PDVR Gaming VIP Pass" in page.inner_text("body")
+            if mobile_visible and pin_visible:
+                page.fill("#cust-login-mobile", "9876543210")
+                page.fill("#cust-login-pin", "0000")
             resp_metrics = measure_responsiveness(page)
             shot = save_shot(page, "02_customer_lookup_mobile.png")
-            ok = lookup_visible and not resp_metrics.get("horizontalOverflow", True)
+            ok = mobile_visible and pin_visible and (not card_leaked) and not resp_metrics.get("horizontalOverflow", True)
             results.append(CheckResult(
-                name="Customer Card Lookup (Mobile)",
+                name="Customer Pass Security & Login (Mobile)",
                 viewport="390x844",
                 status="PASS" if ok else "FAIL",
-                details="Lookup form visible & responsive (0 overflow)." if ok else "Lookup or overflow failed.",
+                details=(
+                    "Stranger ?member=PDVR-1003 blocked; Mobile + 4-digit PIN login shown (0 overflow)."
+                    if ok else f"Security check failed (mobile={mobile_visible}, pin={pin_visible}, leaked={card_leaked})."
+                ),
                 duration_ms=int((time.time() - t0) * 1000),
                 screenshot=shot,
                 responsiveness=resp_metrics,
@@ -314,7 +319,7 @@ def run_suite(base_url: str, headless: bool, slow_mo: int) -> List[CheckResult]:
             ))
         except Exception as exc:
             results.append(CheckResult(
-                name="Customer Card Lookup (Mobile)",
+                name="Customer Pass Security & Login (Mobile)",
                 viewport="390x844",
                 status="FAIL",
                 details=f"Exception: {exc}",
