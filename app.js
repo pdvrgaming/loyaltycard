@@ -394,7 +394,7 @@ if ('serviceWorker' in navigator) {
     }
   });
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('./sw.js?v=4', { updateViaCache: 'none' }).then(reg => {
+    navigator.serviceWorker.register('./sw.js?v=5', { updateViaCache: 'none' }).then(reg => {
       reg.update().catch(() => {});
     }).catch(() => {});
   });
@@ -1408,7 +1408,8 @@ window.addPaidStamp = async () => {
     });
 
     state.verifiedToken = null;
-    state.scannedCustomer = updatedCustomerSnapshot;
+    state.rejected = false;
+    state.scannedCustomer = null;
     state.staffLookupCache[updatedCustomerSnapshot.id] = updatedCustomerSnapshot;
     if (updatedCustomerSnapshot.mobile) state.staffLookupCache[updatedCustomerSnapshot.mobile] = updatedCustomerSnapshot;
     trackFirebaseOps(2, bonusGrantedToReferrer ? 5 : 4);
@@ -1418,8 +1419,8 @@ window.addPaidStamp = async () => {
 
     showToast(
       'success',
-      `+1 Stamp Added (${updatedCustomerSnapshot.stamps}/9)`,
-      (updatedCustomerSnapshot.bankedFreePlays > 0 ? `${updatedCustomerSnapshot.bankedFreePlays} Free Play(s) Ready! ` : 'Stamp saved.') + bonusInfo
+      `+1 Stamp Added to ${updatedCustomerSnapshot.name} (${updatedCustomerSnapshot.stamps}/9)`,
+      (updatedCustomerSnapshot.bankedFreePlays > 0 ? `${updatedCustomerSnapshot.bankedFreePlays} Free Play(s) Ready! ` : 'Ready for next player.') + bonusInfo
     );
   } catch (err) {
     showToast('error', 'Stamp Failed', err.message || 'Could not save stamp.');
@@ -1539,7 +1540,8 @@ window.redeemFreePlay = async () => {
     });
 
     state.verifiedToken = null;
-    state.scannedCustomer = updatedCustomerSnapshot;
+    state.rejected = false;
+    state.scannedCustomer = null;
     state.staffLookupCache[updatedCustomerSnapshot.id] = updatedCustomerSnapshot;
     if (updatedCustomerSnapshot.mobile) state.staffLookupCache[updatedCustomerSnapshot.mobile] = updatedCustomerSnapshot;
     trackFirebaseOps(1, 4);
@@ -1547,7 +1549,7 @@ window.redeemFreePlay = async () => {
     state.adminOverviewLoaded = false;
     state.adminTxnsLoaded = false;
 
-    showToast('success', 'Free Play Redeemed', `${updatedCustomerSnapshot.name} redeemed 1 free VR session.`);
+    showToast('success', 'Free Play Redeemed', `${updatedCustomerSnapshot.name} redeemed 1 free VR session. Ready for next player.`);
   } catch (err) {
     showToast('error', 'Redeem Failed', err.message || 'Could not redeem free play.');
   } finally {
@@ -2424,47 +2426,67 @@ function renderLoyaltyCard(cust) {
       ${ICONS.gift}<span class="mt-0.5">FREE</span>
     </div>`;
 
+  const stampDisplay = showAllNine ? '09' : `0${stamps}`;
+  const untilFree = showAllNine || banked > 0 ? 'READY' : `${9 - stamps}`;
+
   renderRealQR(`qr-pass-${cust.id}`, directPassUrl, 184);
 
   return `
-    <div class="max-w-md mx-auto space-y-4">
+    <div class="max-w-md mx-auto space-y-3.5">
       <div class="app-card rounded-3xl overflow-hidden">
-        <div class="vr-gradient px-5 py-4 text-white flex items-center justify-between">
-          <div class="min-w-0">
-            <p class="text-[10px] font-extrabold uppercase tracking-widest text-indigo-100">PDVR Gaming VIP Pass</p>
-            <h2 class="text-lg font-black truncate mt-0.5">${escapeHtml(cust.name)}</h2>
+        <!-- Top Pass Header Highlighting Name, ID & Stamps -->
+        <div class="bg-slate-900 px-5 py-4 text-white">
+          <div class="flex items-start justify-between gap-3">
+            <div class="flex items-center gap-3 min-w-0">
+              <img src="./pdvr_logo-D3KNpztM.png" alt="PDVR" class="w-10 h-10 rounded-xl object-cover border border-white/20 flex-shrink-0" />
+              <div class="min-w-0">
+                <p class="text-[10px] font-bold uppercase tracking-widest text-cyan-300">PDVR Gaming Pass</p>
+                <h2 class="text-lg sm:text-xl font-black text-white truncate leading-tight mt-0.5">${escapeHtml(cust.name)}</h2>
+                <span class="inline-block mt-1 px-2.5 py-0.5 rounded-full bg-white/15 font-mono text-[11px] font-extrabold text-indigo-100 tracking-wide">
+                  ${escapeHtml(cust.id)}
+                </span>
+              </div>
+            </div>
+            <div class="text-right flex-shrink-0">
+              <p class="text-[10px] font-bold uppercase tracking-widest text-slate-400">Stamps</p>
+              <p class="text-2xl font-black tracking-tight text-white leading-none mt-1">${stampDisplay}<span class="text-sm text-slate-400 font-bold">/09</span></p>
+            </div>
           </div>
-          <span class="px-3 py-1 rounded-full bg-white/20 backdrop-blur-sm font-mono text-xs font-extrabold flex-shrink-0">
-            ${escapeHtml(cust.id)}
-          </span>
         </div>
 
-        <div class="p-5 space-y-4">
-          <div class="flex items-center gap-3.5 min-w-0">
-            <img src="${cust.photo}" alt="${escapeHtml(cust.name)}" class="w-16 h-16 rounded-2xl object-cover border-2 border-indigo-100 bg-slate-100 flex-shrink-0" />
-            <div class="min-w-0 flex-1">
-              <p class="text-[10px] font-bold text-slate-400 uppercase">Registered Mobile</p>
-              <p class="text-sm font-mono font-bold text-slate-800">${escapeHtml(maskMobile(cust.mobile))}</p>
-              <span class="inline-flex items-center gap-1 mt-1 px-2.5 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold">
-                ${ICONS.check} Photo Verified
-              </span>
+        <!-- Reward & Verified Member Strip -->
+        <div class="bg-gradient-to-br from-indigo-50 via-white to-sky-50 px-5 py-4 border-b border-slate-200/80 space-y-4">
+          <div class="flex items-center justify-between gap-3">
+            <div class="flex items-center gap-3 min-w-0">
+              <img src="${cust.photo}" alt="${escapeHtml(cust.name)}" class="w-12 h-12 rounded-2xl object-cover border-2 border-white shadow-sm bg-slate-100 flex-shrink-0" />
+              <div class="min-w-0">
+                <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Your Reward</p>
+                <p class="text-sm font-black text-slate-900 truncate">10th VR Play FREE</p>
+                <p class="text-[11px] font-mono text-slate-500">${escapeHtml(maskMobile(cust.mobile))}</p>
+              </div>
+            </div>
+            <div class="text-right flex-shrink-0">
+              <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Until Reward</p>
+              <p class="text-xl font-black ${banked > 0 ? 'text-amber-600' : 'text-indigo-700'} leading-tight">${untilFree}</p>
             </div>
           </div>
 
+          <!-- Centered Scannable QR -->
           <div onclick="openLargeQRModal('${escapeHtml(escapeJsArg(cust.id))}', '${escapeHtml(escapeJsArg(cust.name))}')"
-            class="bg-white p-4 rounded-2xl border-2 border-slate-200 shadow-sm text-center cursor-pointer hover:border-indigo-300 transition">
-            <p class="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 mb-2">Show QR at VR Counter to Stamp</p>
+            class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm w-fit mx-auto text-center cursor-pointer hover:border-indigo-300 transition">
             <div id="qr-pass-${escapeHtml(cust.id)}" class="flex items-center justify-center mx-auto"></div>
-            <p class="text-xs font-mono font-black text-slate-700 mt-2">${escapeHtml(cust.id)} <span class="font-sans font-semibold text-[11px] text-indigo-600">(Tap to enlarge)</span></p>
+            <p class="text-[11px] font-mono font-extrabold text-slate-700 mt-2">${escapeHtml(cust.id)} <span class="font-sans font-semibold text-indigo-600">• Tap to enlarge</span></p>
           </div>
+        </div>
 
+        <div class="p-5 space-y-4">
           ${banked > 0 ? `
             <div class="bg-amber-50 border border-amber-300 rounded-2xl p-3.5 flex items-center justify-between">
               <div class="flex items-center gap-2.5 text-amber-900">
                 ${ICONS.gift}
                 <div>
                   <p class="text-xs font-black">${banked} Free VR Play${banked > 1 ? 's' : ''} Available</p>
-                  <p class="text-[11px] text-amber-700">Show pass to staff to redeem</p>
+                  <p class="text-[11px] text-amber-700">Show QR to staff to redeem</p>
                 </div>
               </div>
               <span class="px-2.5 py-1 rounded-full bg-amber-400 text-slate-950 text-[11px] font-black">READY</span>
@@ -2473,7 +2495,7 @@ function renderLoyaltyCard(cust) {
 
           <div class="bg-slate-50 border border-slate-200 rounded-2xl p-4">
             <div class="flex justify-between items-center mb-3">
-              <span class="text-xs font-extrabold text-slate-700">Stamps: ${showAllNine ? '9 / 9' : `${stamps} / 9`}</span>
+              <span class="text-xs font-extrabold text-slate-700">Stamp Card</span>
               <span class="text-xs font-extrabold ${banked > 0 ? 'text-amber-600' : 'text-indigo-600'}">
                 ${showAllNine ? 'Free Play Unlocked' : `${9 - stamps} left for Free Play`}
               </span>
@@ -2483,9 +2505,9 @@ function renderLoyaltyCard(cust) {
 
           <div class="rounded-2xl p-3.5 border ${cust.cycleRefClaimed ? 'bg-emerald-50 border-emerald-200' : 'bg-indigo-50/70 border-indigo-200'}">
             <div class="flex items-center justify-between">
-              <span class="text-[11px] font-extrabold uppercase ${cust.cycleRefClaimed ? 'text-emerald-800' : 'text-indigo-800'}">3-Friend Referral Bonus (This Card)</span>
+              <span class="text-[11px] font-extrabold uppercase ${cust.cycleRefClaimed ? 'text-emerald-800' : 'text-indigo-800'}">3-Friend Referral Bonus</span>
               <span class="px-2.5 py-0.5 rounded-full bg-white text-[10px] font-extrabold border ${cust.cycleRefClaimed ? 'text-emerald-700 border-emerald-200' : 'text-indigo-700 border-indigo-200'}">
-                ${cust.cycleRefClaimed ? '1/1 BONUS CLAIMED' : `${Number(cust.cycleRefCount || 0)} / 3 PLAYED`}
+                ${cust.cycleRefClaimed ? '1/1 CLAIMED' : `${Number(cust.cycleRefCount || 0)} / 3 PLAYED`}
               </span>
             </div>
             <p class="text-[11px] text-slate-600 mt-1 leading-relaxed">
@@ -2494,21 +2516,30 @@ function renderLoyaltyCard(cust) {
                 : `Refer ${3 - Number(cust.cycleRefCount || 0)} more friend(s) who complete 1 paid play to earn +1 bonus stamp.`}
             </p>
           </div>
-
-          <div class="grid grid-cols-2 gap-2.5">
-            <button onclick="shareWhatsApp('${escapeHtml(escapeJsArg(cust.id))}')"
-              class="py-3 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold flex items-center justify-center gap-1.5 shadow-sm">
-              ${ICONS.share}<span>WhatsApp Invite</span>
-            </button>
-            <button onclick="nativeShareInvite('${escapeHtml(escapeJsArg(cust.id))}')"
-              class="py-3 rounded-2xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-xs font-extrabold flex items-center justify-center gap-1.5">
-              ${ICONS.copy}<span>Share Link</span>
-            </button>
-          </div>
         </div>
       </div>
 
-      <div class="text-center">
+      <!-- Two Clean Bottom Action Tiles (Apple Wallet Style) -->
+      <div class="grid grid-cols-2 gap-3">
+        <button onclick="shareWhatsApp('${escapeHtml(escapeJsArg(cust.id))}')"
+          class="app-card rounded-2xl p-4 text-left hover:border-emerald-300 transition space-y-2">
+          <span class="w-8 h-8 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center">${ICONS.share}</span>
+          <div>
+            <p class="text-xs font-black text-slate-900 leading-snug">Invite on WhatsApp</p>
+            <p class="text-[11px] text-slate-500 mt-0.5">Earn 3-friend bonus</p>
+          </div>
+        </button>
+        <button onclick="nativeShareInvite('${escapeHtml(escapeJsArg(cust.id))}')"
+          class="app-card rounded-2xl p-4 text-left hover:border-indigo-300 transition space-y-2">
+          <span class="w-8 h-8 rounded-full bg-indigo-100 text-indigo-700 flex items-center justify-center">${ICONS.copy}</span>
+          <div>
+            <p class="text-xs font-black text-slate-900 leading-snug">Share Invite Link</p>
+            <p class="text-[11px] text-slate-500 mt-0.5 font-mono">${escapeHtml(cust.id)}</p>
+          </div>
+        </button>
+      </div>
+
+      <div class="text-center pt-1">
         <button onclick="switchCustomerPass()" class="text-xs font-bold text-slate-500 hover:text-indigo-600 underline">
           Sign Out / Switch Loyalty Card
         </button>
@@ -2755,7 +2786,7 @@ function renderStaffPortal(root, nav, badge, subtitle) {
     return;
   }
 
-  subtitle.textContent = `${state.staffProfile.displayName} (${state.staffProfile.staffId}) • v4`;
+  subtitle.textContent = `${state.staffProfile.displayName} (${state.staffProfile.staffId}) • v5`;
   nav.classList.remove('hidden');
   nav.innerHTML = `
     <div class="max-w-md mx-auto grid grid-cols-4 gap-1 px-2 pt-1.5">
@@ -2929,7 +2960,7 @@ function renderAdminPortal(root, nav, badge, subtitle) {
     return;
   }
 
-  subtitle.textContent = `${state.staffProfile.displayName} • Management • v4`;
+  subtitle.textContent = `${state.staffProfile.displayName} • Management • v5`;
   nav.classList.remove('hidden');
   nav.innerHTML = `
     <div class="max-w-2xl mx-auto grid grid-cols-6 gap-0.5 px-1.5 pt-1.5">
