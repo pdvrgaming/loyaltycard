@@ -394,7 +394,7 @@ if ('serviceWorker' in navigator) {
     }
   });
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('./sw.js?v=6', { updateViaCache: 'none' }).then(reg => {
+    navigator.serviceWorker.register('./sw.js?v=7', { updateViaCache: 'none' }).then(reg => {
       reg.update().catch(() => {});
     }).catch(() => {});
   });
@@ -1127,9 +1127,11 @@ window.verifyCustomerPhoto = () => {
 };
 
 window.rejectCustomerPhoto = () => {
+  const rejectedName = state.scannedCustomer?.name || 'Player';
   state.verifiedToken = null;
-  state.rejected = true;
-  showToast('error', 'Verification Rejected', 'Identity mismatch. Actions blocked.');
+  state.rejected = false;
+  state.scannedCustomer = null;
+  showToast('error', 'Verification Rejected', `${rejectedName} rejected. Card cleared for next scan.`);
   render();
 };
 
@@ -2400,22 +2402,85 @@ function renderMinimalLogin(roleLabel, expectedRole) {
   `;
 }
 
+function isStandalonePWA() {
+  return window.matchMedia?.('(display-mode: standalone)').matches || window.navigator.standalone === true;
+}
+
+function getCurrentCardStampTypes(cust) {
+  const banked = cust.bankedFreePlays || 0;
+  const stamps = cust.stamps || 0;
+  const targetCount = (banked > 0 && stamps === 0) ? 9 : stamps;
+  if (targetCount <= 0) return [];
+
+  const chronological = [...(cust.recentHistory || [])].reverse();
+  let slots = [];
+
+  for (const h of chronological) {
+    if (h.type === 'PAID_PLAY') {
+      if (slots.length >= 9) slots = ['paid'];
+      else slots.push('paid');
+    } else if (h.type === 'REFERRAL_BONUS') {
+      if (slots.length >= 9) slots = ['ref'];
+      else slots.push('ref');
+    } else if (h.type === 'VOID') {
+      if (h.delta === 'Undid PAID_PLAY' || h.delta === 'Referral Bonus Reversed') {
+        if (slots.length > 0) slots.pop();
+        else if (typeof h.stampsAfter === 'number' && h.stampsAfter > 0) {
+          slots = Array(Math.min(9, h.stampsAfter)).fill('paid');
+        }
+      }
+    } else if (h.type === 'ADMIN_ADJUST' && typeof h.stampsAfter === 'number') {
+      const target = Math.max(0, Math.min(9, h.stampsAfter));
+      if (slots.length > target) slots = slots.slice(0, target);
+      while (slots.length < target) slots.push('paid');
+    }
+  }
+
+  if (slots.length > targetCount) {
+    slots = slots.slice(-targetCount);
+  }
+  while (slots.length < targetCount) {
+    slots.unshift('paid');
+  }
+  return slots;
+}
+
+function renderBottomInstallLink() {
+  if (isStandalonePWA()) return '';
+  return `
+    <button type="button" onclick="triggerPWAInstall()"
+      class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white border border-slate-200 text-slate-600 hover:text-indigo-600 hover:border-indigo-300 text-xs font-bold shadow-sm transition">
+      ${ICONS.download}<span>Install App</span>
+    </button>
+  `;
+}
+
 function renderLoyaltyCard(cust) {
   const banked = cust.bankedFreePlays || 0;
   const stamps = cust.stamps || 0;
   const showAllNine = banked > 0 && stamps === 0;
   const directPassUrl = getPortalUrl(`member=${cust.id}`);
+  const stampTypes = getCurrentCardStampTypes(cust);
+  const paidStampCount = stampTypes.filter(t => t === 'paid').length;
+  const refStampCount = stampTypes.filter(t => t === 'ref').length;
 
   let boxesHTML = '';
   for (let i = 1; i <= 9; i++) {
-    const filled = showAllNine || i <= stamps;
-    boxesHTML += filled
-      ? `<div class="aspect-square rounded-xl overflow-hidden border border-[#C6B38E] bg-slate-950 shadow-sm relative" title="Stamped #${i}">
-           <img src="./pdvr_logo-D3KNpztM.png" alt="PDVR Stamp" class="w-full h-full object-cover" />
-         </div>`
-      : `<div class="aspect-square rounded-xl flex items-center justify-center font-bold text-xs sm:text-sm border border-[#E2D6BE] bg-white/75 text-[#9C8B6C]">
+    const kind = stampTypes[i - 1] || null;
+    if (kind === 'paid') {
+      boxesHTML += `<div class="aspect-square rounded-xl overflow-hidden border border-slate-900 bg-slate-950 shadow-sm relative" title="Paid Play Stamp #${i}">
+           <img src="./pdvr_logo-D3KNpztM.png" alt="Paid Stamp" class="w-full h-full object-cover" />
+         </div>`;
+    } else if (kind === 'ref') {
+      boxesHTML += `<div class="aspect-square rounded-xl border-2 border-indigo-500 bg-indigo-600 text-white shadow-sm flex flex-col items-center justify-center p-1" title="Referral Bonus Stamp #${i}">
+           <img src="./pdvr_logo-D3KNpztM.png" alt="Referral Stamp" class="w-6 h-6 rounded-md object-cover border border-white/40" />
+           <span class="text-[8px] font-black tracking-wide leading-none mt-0.5">REFER</span>
+         </div>`;
+    } else {
+      boxesHTML += `<div class="aspect-square rounded-xl flex items-center justify-center font-bold text-xs sm:text-sm border border-[#E2D6BE] bg-white/75 text-[#9C8B6C]">
            ${i}
          </div>`;
+    }
   }
   boxesHTML += `
     <div class="aspect-square rounded-xl flex flex-col items-center justify-center font-black text-[10px] ${
@@ -2482,7 +2547,13 @@ function renderLoyaltyCard(cust) {
             </div>
           ` : ''}
 
-          <div class="grid grid-cols-5 gap-2 pt-1">${boxesHTML}</div>
+          <div class="space-y-2 pt-1">
+            <div class="flex items-center justify-between text-[11px] font-bold text-[#6E5F44]">
+              <span>${paidStampCount} Paid • ${refStampCount} Referred</span>
+              <span>${stampTypes.length}/9</span>
+            </div>
+            <div class="grid grid-cols-5 gap-2">${boxesHTML}</div>
+          </div>
 
           <div class="rounded-2xl p-3 border ${cust.cycleRefClaimed ? 'bg-emerald-50/90 border-emerald-200' : 'bg-white/75 border-[#E2D6BE]'}">
             <div class="flex items-center justify-between gap-2">
@@ -2520,7 +2591,8 @@ function renderLoyaltyCard(cust) {
         </button>
       </div>
 
-      <div class="text-center pt-1">
+      <div class="flex flex-wrap items-center justify-center gap-4 pt-1">
+        ${renderBottomInstallLink()}
         <button onclick="switchCustomerPass()" class="text-xs font-bold text-slate-500 hover:text-slate-800 underline">
           Sign Out / Switch Loyalty Card
         </button>
@@ -2543,15 +2615,12 @@ function renderRegistrationForm(isSelfRegister) {
         </div>
         <div class="space-y-2">
           <div class="flex flex-wrap gap-2">
-            <label class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl vr-gradient text-xs font-bold text-white cursor-pointer shadow-sm">
+            <label class="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl vr-gradient text-xs font-bold text-white cursor-pointer shadow-sm">
               ${ICONS.camera}<span>Take Selfie</span>
-              <input type="file" accept="image/*" capture="user" onchange="handlePhotoSelect(this)" class="hidden" />
+              <input id="reg-photo-input" type="file" accept="image/*" capture="user" onchange="handlePhotoSelect(this)" class="hidden" />
             </label>
-            <button type="button" onclick="generateAvatarForForm()" class="px-3 py-2 rounded-xl bg-white border border-slate-300 text-slate-700 text-xs font-bold">
-              Initials Avatar
-            </button>
           </div>
-          <p class="text-[11px] text-slate-500">Compressed automatically for staff photo verification.</p>
+          <p class="text-[11px] font-bold text-slate-600">Photo needed for verification for STAFF</p>
         </div>
       </div>
 
@@ -2588,9 +2657,11 @@ function renderRegistrationForm(isSelfRegister) {
 }
 
 function renderCustomerPortal(root, nav, badge, subtitle) {
-  badge.textContent = 'Member Pass';
-  badge.className = 'px-2.5 py-1 rounded-full text-[11px] font-extrabold bg-indigo-50 text-indigo-700 border border-indigo-200';
-  subtitle.textContent = 'Digital Loyalty Card & Referrals';
+  if (badge) {
+    badge.textContent = 'Member Pass';
+    badge.className = 'px-2.5 py-1 rounded-full text-[11px] font-extrabold bg-indigo-50 text-indigo-700 border border-indigo-200';
+  }
+  if (subtitle) subtitle.textContent = 'Digital Loyalty Card & Referrals';
 
   const cust = state.activeCustomer;
   nav.classList.remove('hidden');
@@ -2616,10 +2687,13 @@ function renderCustomerPortal(root, nav, badge, subtitle) {
     root.innerHTML = `
       ${renderAuthErrorBanner()}
       ${renderRegistrationForm(true)}
-      <div class="text-center mt-8 pb-4 text-[11px] font-semibold text-slate-400 space-x-3">
-        <button onclick="switchPortal('STAFF')" class="hover:text-slate-600">Staff Login</button>
-        <span>•</span>
-        <button onclick="switchPortal('ADMIN')" class="hover:text-slate-600">Admin Login</button>
+      <div class="text-center mt-6 pb-4 space-y-3">
+        <div>${renderBottomInstallLink()}</div>
+        <div class="text-[11px] font-semibold text-slate-400 space-x-3">
+          <button onclick="switchPortal('STAFF')" class="hover:text-slate-600">Staff Login</button>
+          <span>•</span>
+          <button onclick="switchPortal('ADMIN')" class="hover:text-slate-600">Admin Login</button>
+        </div>
       </div>
     `;
     return;
@@ -2647,10 +2721,13 @@ function renderCustomerPortal(root, nav, badge, subtitle) {
           ${state.busy ? 'Signing In...' : 'Open My Card'}
         </button>
       </form>
-      <div class="text-center mt-8 pb-4 text-[11px] font-semibold text-slate-400 space-x-3">
-        <button onclick="switchPortal('STAFF')" class="hover:text-slate-600">Staff Login</button>
-        <span>•</span>
-        <button onclick="switchPortal('ADMIN')" class="hover:text-slate-600">Admin Login</button>
+      <div class="text-center mt-6 pb-4 space-y-3">
+        <div>${renderBottomInstallLink()}</div>
+        <div class="text-[11px] font-semibold text-slate-400 space-x-3">
+          <button onclick="switchPortal('STAFF')" class="hover:text-slate-600">Staff Login</button>
+          <span>•</span>
+          <button onclick="switchPortal('ADMIN')" class="hover:text-slate-600">Admin Login</button>
+        </div>
       </div>
     `;
     return;
@@ -2757,17 +2834,19 @@ function renderCustomerPortal(root, nav, badge, subtitle) {
 }
 
 function renderStaffPortal(root, nav, badge, subtitle) {
-  badge.textContent = 'Staff Booth';
-  badge.className = 'px-2.5 py-1 rounded-full text-[11px] font-extrabold bg-emerald-50 text-emerald-700 border border-emerald-200';
+  if (badge) {
+    badge.textContent = 'Staff Booth';
+    badge.className = 'px-2.5 py-1 rounded-full text-[11px] font-extrabold bg-emerald-50 text-emerald-700 border border-emerald-200';
+  }
 
   if (!state.staffProfile) {
-    subtitle.textContent = 'Staff Authentication Required';
+    if (subtitle) subtitle.textContent = 'Staff Authentication Required';
     nav.classList.add('hidden');
     root.innerHTML = renderMinimalLogin('Staff Booth Sign In', 'staff');
     return;
   }
 
-  subtitle.textContent = `${state.staffProfile.displayName} (${state.staffProfile.staffId}) • v6`;
+  if (subtitle) subtitle.textContent = `${state.staffProfile.displayName} (${state.staffProfile.staffId}) • v7`;
   nav.classList.remove('hidden');
   nav.innerHTML = `
     <div class="max-w-md mx-auto grid grid-cols-4 gap-1 px-2 pt-1.5">
@@ -2931,17 +3010,19 @@ window.switchStaffTab = async (tab) => {
 };
 
 function renderAdminPortal(root, nav, badge, subtitle) {
-  badge.textContent = 'Admin HQ';
-  badge.className = 'px-2.5 py-1 rounded-full text-[11px] font-extrabold bg-amber-50 text-amber-800 border border-amber-200';
+  if (badge) {
+    badge.textContent = 'Admin HQ';
+    badge.className = 'px-2.5 py-1 rounded-full text-[11px] font-extrabold bg-amber-50 text-amber-800 border border-amber-200';
+  }
 
   if (!state.staffProfile || state.staffProfile.role !== 'admin') {
-    subtitle.textContent = 'Admin Authentication Required';
+    if (subtitle) subtitle.textContent = 'Admin Authentication Required';
     nav.classList.add('hidden');
     root.innerHTML = renderMinimalLogin('Admin HQ Sign In', 'admin');
     return;
   }
 
-  subtitle.textContent = `${state.staffProfile.displayName} • Management • v6`;
+  if (subtitle) subtitle.textContent = `${state.staffProfile.displayName} • Management • v7`;
   nav.classList.remove('hidden');
   nav.innerHTML = `
     <div class="max-w-2xl mx-auto grid grid-cols-6 gap-0.5 px-1.5 pt-1.5">

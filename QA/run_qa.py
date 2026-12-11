@@ -226,18 +226,21 @@ def run_suite(base_url: str, headless: bool, slow_mo: int) -> List[CheckResult]:
             if has_form:
                 page.fill("#reg-name", "QA Test Player")
                 page.fill("#reg-mobile", "9876500001")
-                page.get_by_role("button", name="Initials Avatar").click()
-                page.wait_for_timeout(300)
+                sample_logo = REPO_DIR / "pdvr_logo-D3KNpztM.png"
+                page.locator("#reg-photo-input").set_input_files(str(sample_logo))
+                page.wait_for_timeout(400)
                 kept_name = page.input_value("#reg-name") == "QA Test Player"
                 kept_mobile = page.input_value("#reg-mobile") == "9876500001"
                 preview_has_img = page.locator("#reg-preview-box img").count() == 1
+                no_initials_btn = page.get_by_role("button", name="Initials Avatar").count() == 0
+                has_staff_note = "photo needed for verification for staff" in page.inner_text("body").lower()
             else:
-                kept_name = kept_mobile = preview_has_img = False
+                kept_name = kept_mobile = preview_has_img = no_initials_btn = has_staff_note = False
 
             resp_metrics = measure_responsiveness(page)
             shot = save_shot(page, "01_customer_signup_mobile.png")
 
-            ok_ui = has_form and has_nav and no_sparkles and kept_name and kept_mobile and preview_has_img
+            ok_ui = has_form and has_nav and no_sparkles and kept_name and kept_mobile and preview_has_img and no_initials_btn and has_staff_note
             ok_resp = not resp_metrics.get("horizontalOverflow", True)
 
             if not ok_ui or not ok_resp:
