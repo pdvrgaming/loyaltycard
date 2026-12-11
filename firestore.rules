@@ -1,0 +1,378 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // =========================================================================
+    // Assumed Data Model (PDVR Gaming Loyalty & Referral System)
+    // =========================================================================
+    //
+    // Collection: config
+    // Document ID: "setup"
+    // Fields:
+    //   - adminInitialized: bool (required)
+    //   - defaultPlayPrice: number (optional, >= 0)
+    //   - updatedAt: string (required, ISO timestamp)
+    //
+    // Collection: staffUsers
+    // Document ID: Firebase Auth UID
+    // Fields:
+    //   - uid: string (required, matches document ID)
+    //   - staffId: string (required, 2..32 chars)
+    //   - displayName: string (required, 1..60 chars)
+    //   - role: string (required, "admin" | "staff")
+    //   - active: bool (required)
+    //   - createdAt: string (required)
+    //
+    // Collection: counters
+    // Document ID: "main"
+    // Fields:
+    //   - nextMemberNumber: int (required, >= 1001)
+    //
+    // Collection: customers
+    // Document ID: Member ID (e.g. "PDVR-1001")
+    // Fields:
+    //   - id: string (required, matches document ID)
+    //   - name: string (required, 1..80 chars)
+    //   - nameLower: string (required, 1..80 chars)
+    //   - mobile: string (required, 10..15 chars)
+    //   - photo: string (required, <= 250000 chars)
+    //   - stamps: int (required, 0..8)
+    //   - bankedFreePlays: int (required, >= 0)
+    //   - freeReady: bool (required)
+    //   - freeRedeemed: int (required, >= 0)
+    //   - paidPlays: int (required, >= 0)
+    //   - referredBy: string or null (optional)
+    //   - referredByRewarded: bool (required)
+    //   - qualifiedReferrals: int (required, >= 0)
+    //   - referralsList: list (required, <= 500 items)
+    //   - recentHistory: list (required, <= 60 items)
+    //   - unreadPopups: list (required, <= 30 items)
+    //   - joined: string (required)
+    //   - updatedAt: string (required)
+    //
+    // Collection: transactions
+    // Document ID: Transaction ID (e.g. "TXN-...")
+    // Fields:
+    //   - id: string (required)
+    //   - customerId: string (required)
+    //   - customerName: string (required)
+    //   - type: string (required, "PAID_PLAY" | "FREE_REDEEMED" | "REFERRAL_BONUS" | "ADMIN_ADJUST" | "VOID")
+    //   - delta: string (required)
+    //   - stampChange: int (required)
+    //   - bankedChange: int (required)
+    //   - staffId: string (required)
+    //   - staffName: string (required)
+    //   - time: string (required)
+    //   - dayKey: string (required)
+    //   - undone: bool (required)
+    //   - undoneBy: string or null (optional)
+    //   - undoReason: string or null (optional)
+    //   - qualifiedReferrerId: string or null (optional)
+    //
+    // Collection: stats
+    // Document ID: "summary"
+    // Fields: totalMembers, totalPaidPlays, totalFreeRedeemed, totalReferralBonuses (ints >= 0), updatedAt (string)
+    //
+    // Collection: stats_daily
+    // Document ID: YYYY-MM-DD
+    // Fields: dayKey (string), newSignups, paidPlays, freeRedeemed, referralBonuses (ints >= 0), updatedAt (string)
+    //
+    // =========================================================================
+
+    // =========================================================================
+    // Helper Functions
+    // =========================================================================
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return isAuthenticated() && request.auth.uid == uid;
+    }
+
+    function hasStaffRecord() {
+      return isAuthenticated() &&
+        exists(/databases/$(database)/documents/staffUsers/$(request.auth.uid));
+    }
+
+    function staffRecord() {
+      return get(/databases/$(database)/documents/staffUsers/$(request.auth.uid)).data;
+    }
+
+    function isAdmin() {
+      return hasStaffRecord() &&
+        staffRecord().role == 'admin' &&
+        staffRecord().active == true;
+    }
+
+    function isStaffOrAdmin() {
+      return hasStaffRecord() &&
+        (staffRecord().role == 'staff' || staffRecord().role == 'admin') &&
+        staffRecord().active == true;
+    }
+
+    function validStr(data, field, minLen, maxLen) {
+      return field in data &&
+        data[field] is string &&
+        data[field].size() >= minLen &&
+        data[field].size() <= maxLen;
+    }
+
+    function validNonNegInt(data, field) {
+      return field in data &&
+        data[field] is int &&
+        data[field] >= 0;
+    }
+
+    // =========================================================================
+    // Validators
+    // =========================================================================
+    function isValidConfigSetup(data) {
+      return data.keys().hasAll(['adminInitialized', 'updatedAt']) &&
+        data.keys().hasOnly(['adminInitialized', 'defaultPlayPrice', 'updatedAt']) &&
+        data.adminInitialized is bool &&
+        validStr(data, 'updatedAt', 10, 40) &&
+        (!('defaultPlayPrice' in data) || (data.defaultPlayPrice is number && data.defaultPlayPrice >= 0));
+    }
+
+    function isValidStaffUser(data, docUid) {
+      return data.keys().hasAll(['uid', 'staffId', 'displayName', 'role', 'active', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'staffId', 'displayName', 'role', 'active', 'createdAt', 'updatedAt']) &&
+        data.uid == docUid &&
+        validStr(data, 'staffId', 2, 32) &&
+        validStr(data, 'displayName', 1, 60) &&
+        (data.role == 'admin' || data.role == 'staff') &&
+        data.active is bool &&
+        validStr(data, 'createdAt', 10, 40);
+    }
+
+    function isValidCustomer(data, memberId) {
+      return data.keys().hasAll([
+          'id', 'name', 'nameLower', 'mobile', 'photo',
+          'stamps', 'bankedFreePlays', 'freeReady', 'freeRedeemed', 'paidPlays',
+          'referredByRewarded', 'qualifiedReferrals',
+          'referralsList', 'recentHistory', 'unreadPopups',
+          'joined', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'name', 'nameLower', 'mobile', 'photo',
+          'stamps', 'bankedFreePlays', 'freeReady', 'freeRedeemed', 'paidPlays',
+          'referredBy', 'referredByRewarded', 'qualifiedReferrals',
+          'referralsList', 'recentHistory', 'unreadPopups',
+          'joined', 'updatedAt'
+        ]) &&
+        data.id == memberId &&
+        validStr(data, 'name', 1, 80) &&
+        validStr(data, 'nameLower', 1, 80) &&
+        validStr(data, 'mobile', 10, 15) &&
+        validStr(data, 'photo', 10, 250000) &&
+        data.stamps is int && data.stamps >= 0 && data.stamps <= 8 &&
+        validNonNegInt(data, 'bankedFreePlays') &&
+        data.freeReady is bool &&
+        validNonNegInt(data, 'freeRedeemed') &&
+        validNonNegInt(data, 'paidPlays') &&
+        (!('referredBy' in data) || data.referredBy == null || (data.referredBy is string && data.referredBy.size() <= 20)) &&
+        data.referredByRewarded is bool &&
+        validNonNegInt(data, 'qualifiedReferrals') &&
+        data.referralsList is list && data.referralsList.size() <= 500 &&
+        data.recentHistory is list && data.recentHistory.size() <= 60 &&
+        data.unreadPopups is list && data.unreadPopups.size() <= 30 &&
+        validStr(data, 'joined', 10, 40) &&
+        validStr(data, 'updatedAt', 10, 40);
+    }
+
+    function isValidTransaction(data, txnId) {
+      return data.keys().hasAll([
+          'id', 'customerId', 'customerName', 'type', 'delta',
+          'stampChange', 'bankedChange', 'staffId', 'staffName',
+          'time', 'dayKey', 'undone'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'customerId', 'customerName', 'type', 'delta',
+          'stampChange', 'bankedChange', 'staffId', 'staffName',
+          'time', 'dayKey', 'undone', 'undoneBy', 'undoReason', 'undoneAt',
+          'qualifiedReferrerId', 'note'
+        ]) &&
+        data.id == txnId &&
+        validStr(data, 'customerId', 4, 24) &&
+        validStr(data, 'customerName', 1, 80) &&
+        data.type in ['PAID_PLAY', 'FREE_REDEEMED', 'REFERRAL_BONUS', 'ADMIN_ADJUST', 'VOID'] &&
+        validStr(data, 'delta', 1, 60) &&
+        data.stampChange is int &&
+        data.bankedChange is int &&
+        validStr(data, 'staffId', 1, 32) &&
+        validStr(data, 'staffName', 1, 60) &&
+        validStr(data, 'time', 10, 40) &&
+        validStr(data, 'dayKey', 10, 10) &&
+        data.undone is bool;
+    }
+
+    function isValidStatsSummary(data) {
+      return data.keys().hasAll(['totalMembers', 'totalPaidPlays', 'totalFreeRedeemed', 'totalReferralBonuses', 'updatedAt']) &&
+        data.keys().hasOnly(['totalMembers', 'totalPaidPlays', 'totalFreeRedeemed', 'totalReferralBonuses', 'updatedAt']) &&
+        validNonNegInt(data, 'totalMembers') &&
+        validNonNegInt(data, 'totalPaidPlays') &&
+        validNonNegInt(data, 'totalFreeRedeemed') &&
+        validNonNegInt(data, 'totalReferralBonuses') &&
+        validStr(data, 'updatedAt', 10, 40);
+    }
+
+    function isValidDailyStats(data, dayKey) {
+      return data.keys().hasAll(['dayKey', 'newSignups', 'paidPlays', 'freeRedeemed', 'referralBonuses', 'updatedAt']) &&
+        data.keys().hasOnly(['dayKey', 'newSignups', 'paidPlays', 'freeRedeemed', 'referralBonuses', 'updatedAt']) &&
+        data.dayKey == dayKey &&
+        validNonNegInt(data, 'newSignups') &&
+        validNonNegInt(data, 'paidPlays') &&
+        validNonNegInt(data, 'freeRedeemed') &&
+        validNonNegInt(data, 'referralBonuses') &&
+        validStr(data, 'updatedAt', 10, 40);
+    }
+
+    // =========================================================================
+    // Collection Rules
+    // =========================================================================
+
+    // Config & one-time admin bootstrap check
+    match /config/setup {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() &&
+        !exists(/databases/$(database)/documents/config/setup) &&
+        isValidConfigSetup(request.resource.data) &&
+        request.resource.data.adminInitialized == true;
+      allow update: if isAdmin() && isValidConfigSetup(request.resource.data);
+      allow delete: if false;
+    }
+
+    // Staff & Admin accounts (customers cannot list or read staff)
+    match /staffUsers/{uid} {
+      allow get: if isOwner(uid) || isAdmin();
+      allow list: if isAdmin();
+      allow create: if (
+        isAdmin() ||
+        (
+          isOwner(uid) &&
+          !exists(/databases/$(database)/documents/config/setup) &&
+          request.resource.data.role == 'admin' &&
+          request.resource.data.active == true
+        )
+      ) && isValidStaffUser(request.resource.data, uid);
+      allow update: if isAdmin() && isValidStaffUser(request.resource.data, uid);
+      allow delete: if isAdmin();
+    }
+
+    // Atomic Member ID counter
+    match /counters/main {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() &&
+        request.resource.data.keys().hasOnly(['nextMemberNumber']) &&
+        request.resource.data.nextMemberNumber is int &&
+        request.resource.data.nextMemberNumber >= 1001;
+      allow update: if isAuthenticated() &&
+        request.resource.data.keys().hasOnly(['nextMemberNumber']) &&
+        request.resource.data.nextMemberNumber is int &&
+        (
+          isAdmin() ||
+          request.resource.data.nextMemberNumber == resource.data.nextMemberNumber + 1
+        );
+      allow delete: if false;
+    }
+
+    // Customer profiles, loyalty cards, and embedded history/notifications
+    match /customers/{memberId} {
+      allow get: if isAuthenticated();
+      // Customers can only query exact single/small lookups (limit <= 5); full list is Staff/Admin only
+      allow list: if isStaffOrAdmin() || (isAuthenticated() && request.query.limit <= 5);
+
+      allow create: if isAuthenticated() &&
+        isValidCustomer(request.resource.data, memberId) &&
+        (
+          isStaffOrAdmin() ||
+          (
+            request.resource.data.stamps == 0 &&
+            request.resource.data.bankedFreePlays == 0 &&
+            request.resource.data.freeReady == false &&
+            request.resource.data.freeRedeemed == 0 &&
+            request.resource.data.paidPlays == 0 &&
+            request.resource.data.qualifiedReferrals == 0 &&
+            request.resource.data.referredByRewarded == false
+          )
+        );
+
+      allow update: if isValidCustomer(request.resource.data, memberId) && (
+        isStaffOrAdmin() ||
+        (
+          // Customer dismissing their own unread popup notifications
+          isAuthenticated() &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['unreadPopups', 'updatedAt'])
+        ) ||
+        (
+          // New customer registering with a referrer appends a single PENDING referral entry
+          isAuthenticated() &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['referralsList', 'updatedAt']) &&
+          request.resource.data.referralsList.size() == resource.data.referralsList.size() + 1
+        )
+      );
+
+      allow delete: if isAdmin();
+    }
+
+    // Transaction audit ledger (Staff & Admin only)
+    match /transactions/{txnId} {
+      allow read: if isStaffOrAdmin();
+      allow create, update: if isStaffOrAdmin() && isValidTransaction(request.resource.data, txnId);
+      allow delete: if isAdmin();
+    }
+
+    // Pre-aggregated summary & daily stats (keeps Admin dashboard under 8 reads!)
+    match /stats/summary {
+      allow read: if isStaffOrAdmin();
+      allow create: if isValidStatsSummary(request.resource.data) && (
+        isStaffOrAdmin() ||
+        (
+          isAuthenticated() &&
+          request.resource.data.totalMembers == 1 &&
+          request.resource.data.totalPaidPlays == 0 &&
+          request.resource.data.totalFreeRedeemed == 0 &&
+          request.resource.data.totalReferralBonuses == 0
+        )
+      );
+      allow update: if isValidStatsSummary(request.resource.data) && (
+        isStaffOrAdmin() ||
+        (
+          isAuthenticated() &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['totalMembers', 'updatedAt']) &&
+          request.resource.data.totalMembers == resource.data.totalMembers + 1
+        )
+      );
+      allow delete: if isAdmin();
+    }
+
+    match /stats_daily/{dayKey} {
+      allow read: if isStaffOrAdmin();
+      allow create: if isValidDailyStats(request.resource.data, dayKey) && (
+        isStaffOrAdmin() ||
+        (
+          isAuthenticated() &&
+          request.resource.data.newSignups == 1 &&
+          request.resource.data.paidPlays == 0 &&
+          request.resource.data.freeRedeemed == 0 &&
+          request.resource.data.referralBonuses == 0
+        )
+      );
+      allow update: if isValidDailyStats(request.resource.data, dayKey) && (
+        isStaffOrAdmin() ||
+        (
+          isAuthenticated() &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['newSignups', 'updatedAt']) &&
+          request.resource.data.newSignups == resource.data.newSignups + 1
+        )
+      );
+      allow delete: if isAdmin();
+    }
+
+    // Default deny everything else
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

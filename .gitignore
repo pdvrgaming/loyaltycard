@@ -1,0 +1,12 @@
+# Keep environment files, service account keys, and backups out of Git
+.env
+.env.*
+*.pem
+*.key
+*firebase-adminsdk*.json
+serviceAccount*.json
+*.bak
+*.backup.json
+*.csv
+.DS_Store
+Thumbs.db

@@ -1,0 +1,19 @@
+{
+  "name": "PDVR Gaming Loyalty Pass",
+  "short_name": "PDVR Pass",
+  "description": "Digital VR Gaming loyalty card, stamp tracker, and referral rewards.",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#f8fafc",
+  "theme_color": "#4f46e5",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

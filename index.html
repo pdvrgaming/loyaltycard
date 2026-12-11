@@ -1,0 +1,3073 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#4f46e5" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="PDVR Pass" />
+  <title>PDVR Gaming — Digital Loyalty Pass</title>
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+  <link rel="apple-touch-icon" href="./icon.svg" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --safe-bottom: env(safe-area-inset-bottom, 0px);
+    }
+    body {
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      background-color: #f8fafc;
+      color: #0f172a;
+      -webkit-tap-highlight-color: transparent;
+      padding-bottom: calc(5.5rem + var(--safe-bottom));
+    }
+    .app-card {
+      background: #ffffff;
+      border: 1px solid #e2e8f0;
+      box-shadow: 0 6px 20px -6px rgba(15, 23, 42, 0.06), 0 2px 6px -2px rgba(15, 23, 42, 0.04);
+    }
+    .vr-gradient {
+      background: linear-gradient(135deg, #4f46e5 0%, #6366f1 50%, #0284c7 100%);
+    }
+    .bottom-nav {
+      padding-bottom: calc(0.5rem + var(--safe-bottom));
+    }
+    @keyframes popIn {
+      from { opacity: 0; transform: scale(0.95) translateY(8px); }
+      to { opacity: 1; transform: scale(1) translateY(0); }
+    }
+    .animate-pop {
+      animation: popIn 0.22s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    }
+    @media print {
+      .no-print { display: none !important; }
+      body { background: #ffffff; padding-bottom: 0; }
+    }
+  </style>
+  <script src="./firebase-config.js"></script>
+</head>
+<body class="min-h-screen antialiased selection:bg-indigo-600 selection:text-white">
+
+  <!-- TOAST CONTAINER -->
+  <div id="toast-box" class="fixed top-4 right-4 left-4 sm:left-auto sm:w-96 z-50 pointer-events-none"></div>
+
+  <!-- MODAL OVERLAY (Popup / Confirm / Edit) -->
+  <div id="modal-overlay" class="fixed inset-0 z-50 hidden items-end sm:items-center justify-center bg-slate-900/55 backdrop-blur-sm p-0 sm:p-4">
+    <div id="modal-card" class="bg-white rounded-t-3xl sm:rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-200 animate-pop max-h-[90vh] overflow-y-auto"></div>
+  </div>
+
+  <!-- TOP APP BAR -->
+  <header class="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-slate-200 no-print">
+    <div class="max-w-3xl mx-auto px-4 h-14 flex items-center justify-between gap-2">
+      <div class="flex items-center gap-2.5 min-w-0">
+        <img src="./icon.svg" alt="PDVR Gaming" class="w-9 h-9 rounded-xl shadow-sm flex-shrink-0" />
+        <div class="min-w-0">
+          <h1 class="text-sm sm:text-base font-black tracking-tight text-slate-900 truncate leading-none">PDVR Gaming</h1>
+          <p id="header-subtitle" class="text-[11px] text-slate-500 mt-0.5 font-medium truncate">Digital Loyalty Pass</p>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-2 flex-shrink-0">
+        <button id="pwa-install-btn" onclick="triggerPWAInstall()"
+          class="hidden items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-indigo-50 text-indigo-700 border border-indigo-200 text-xs font-bold hover:bg-indigo-100 transition">
+          <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          <span>Install</span>
+        </button>
+        <span id="portal-badge" class="px-2.5 py-1 rounded-full text-[11px] font-extrabold bg-indigo-50 text-indigo-700 border border-indigo-200">
+          Member Pass
+        </span>
+      </div>
+    </div>
+  </header>
+
+  <!-- MAIN APP VIEWPORT -->
+  <main id="app-root" class="max-w-3xl mx-auto px-4 pt-4"></main>
+
+  <!-- MOBILE BOTTOM NAVIGATION BAR -->
+  <nav id="bottom-nav" class="fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200 bottom-nav no-print hidden"></nav>
+
+  <script type="module">
+    import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
+    import {
+      getAuth,
+      signInAnonymously,
+      signInWithEmailAndPassword,
+      createUserWithEmailAndPassword,
+      signOut,
+      onAuthStateChanged
+    } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
+    import {
+      getFirestore,
+      initializeFirestore,
+      persistentLocalCache,
+      persistentMultipleTabManager,
+      doc,
+      getDoc,
+      setDoc,
+      updateDoc,
+      deleteDoc,
+      collection,
+      query,
+      where,
+      orderBy,
+      limit,
+      startAfter,
+      getDocs,
+      onSnapshot,
+      runTransaction,
+      increment
+    } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
+
+    // =========================================================================
+    // 1. SVG ICON LIBRARY (Clean mobile-app icons — zero decorative emojis)
+    // =========================================================================
+    const ICONS = {
+      card: `<svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="3"/><line x1="2" y1="10" x2="22" y2="10"/></svg>`,
+      history: `<svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>`,
+      users: `<svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>`,
+      userPlus: `<svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><line x1="20" y1="8" x2="20" y2="14"/><line x1="23" y1="11" x2="17" y2="11"/></svg>`,
+      qr: `<svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3z"/><path d="M20 14v7h-3"/><path d="M14 20h3"/></svg>`,
+      camera: `<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>`,
+      check: `<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`,
+      x: `<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`,
+      bolt: `<svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor"><path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z"/></svg>`,
+      gift: `<svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 12 20 22 4 22 4 12"/><rect x="2" y="7" width="20" height="5" rx="1"/><line x1="12" y1="22" x2="12" y2="7"/><path d="M12 7H7.5a2.5 2.5 0 0 1 0-5C11 2 12 7 12 7z"/><path d="M12 7h4.5a2.5 2.5 0 0 0 0-5C13 2 12 7 12 7z"/></svg>`,
+      share: `<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>`,
+      copy: `<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>`,
+      undo: `<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg>`,
+      chart: `<svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>`,
+      shield: `<svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>`,
+      settings: `<svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>`,
+      logout: `<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>`,
+      trophy: `<svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2z"/></svg>`,
+      edit: `<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>`,
+      trash: `<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>`,
+      download: `<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>`,
+      upload: `<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>`,
+      search: `<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>`
+    };
+
+    // =========================================================================
+    // 2. SECURITY & UTILITY HELPERS
+    // =========================================================================
+    function escapeJsArg(value) {
+      return String(value ?? '')
+        .replace(/\\/g, '\\\\')
+        .replace(/'/g, "\\'")
+        .replace(/\r?\n/g, ' ');
+    }
+
+    function escapeHtml(value) {
+      return String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function safeReplaceUrl(queryStr) {
+      try {
+        const next = window.location.pathname + (queryStr ? '?' + queryStr : '');
+        window.history.replaceState({}, '', next);
+      } catch {}
+    }
+
+    function getPortalUrl(queryStr) {
+      return `${window.location.origin}${window.location.pathname}${queryStr ? '?' + queryStr : ''}`;
+    }
+
+    function getDayKey(date = new Date()) {
+      const y = date.getFullYear();
+      const m = String(date.getMonth() + 1).padStart(2, '0');
+      const d = String(date.getDate()).padStart(2, '0');
+      return `${y}-${m}-${d}`;
+    }
+
+    function formatShortTime(iso) {
+      if (!iso) return '';
+      try {
+        return new Date(iso).toLocaleString(undefined, {
+          month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'
+        });
+      } catch { return iso; }
+    }
+
+    function maskMobile(m) {
+      const s = String(m || '');
+      return s.length >= 6 ? `${s.slice(0, 2)}XXXX${s.slice(-4)}` : '******';
+    }
+
+    function normalizeMemberOrMobile(raw) {
+      const s = String(raw || '').trim().toUpperCase().replace('VRPASS:', '');
+      if (!s || s === 'PDVR-') return '';
+      if (/^\d{4,6}$/.test(s)) return 'PDVR-' + s;
+      return s;
+    }
+
+    function formatLoyaltyInput(el) {
+      const v = el.value.toUpperCase();
+      if (v === 'PDVR') el.value = 'PDVR-';
+    }
+
+    function toInternalEmail(username, roleDomain) {
+      const clean = String(username || '').trim().toLowerCase().replace(/[^a-z0-9._-]/g, '');
+      return `${clean}@${roleDomain}.pdvr.local`;
+    }
+
+    function toInternalPin(rawPin) {
+      const p = String(rawPin || '');
+      return p.length < 6 ? `pdvr#${p}` : p;
+    }
+
+    function makeDefaultAvatar(name) {
+      const initials = String(name || 'VR')
+        .trim()
+        .split(/\s+/)
+        .map(w => w[0] || '')
+        .join('')
+        .toUpperCase()
+        .slice(0, 2) || 'VR';
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200" viewBox="0 0 200 200">
+        <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#4f46e5"/><stop offset="100%" stop-color="#0284c7"/></linearGradient></defs>
+        <rect width="200" height="200" rx="36" fill="url(#g)"/>
+        <circle cx="100" cy="76" r="34" fill="#ffffff" fill-opacity="0.95"/>
+        <path d="M44 176 C44 138, 156 138, 156 176" fill="#ffffff" fill-opacity="0.95"/>
+        <text x="100" y="164" font-family="sans-serif" font-weight="800" font-size="22" fill="#0f172a" text-anchor="middle">${escapeHtml(initials)}</text>
+      </svg>`;
+      return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+    }
+
+    // Compress uploaded selfies to ~15-30 KB JPEG so Firestore reads/storage stay tiny & free
+    function compressPhotoFile(file) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error('Could not read image file.'));
+        reader.onload = () => {
+          const img = new Image();
+          img.onerror = () => reject(new Error('Invalid image file.'));
+          img.onload = () => {
+            const maxDim = 280;
+            const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+            const w = Math.max(1, Math.round(img.width * scale));
+            const h = Math.max(1, Math.round(img.height * scale));
+            const canvas = document.createElement('canvas');
+            canvas.width = w;
+            canvas.height = h;
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(img, 0, 0, w, h);
+            let quality = 0.72;
+            let dataUrl = canvas.toDataURL('image/jpeg', quality);
+            while (dataUrl.length > 90000 && quality > 0.35) {
+              quality -= 0.1;
+              dataUrl = canvas.toDataURL('image/jpeg', quality);
+            }
+            resolve(dataUrl);
+          };
+          img.src = reader.result;
+        };
+        reader.readAsDataURL(file);
+      });
+    }
+
+    function renderRealQR(elementId, text, size = 104) {
+      setTimeout(() => {
+        const el = document.getElementById(elementId);
+        if (!el) return;
+        el.innerHTML = '';
+        if (window.QRCode) {
+          new QRCode(el, {
+            text,
+            width: size,
+            height: size,
+            colorDark: '#0f172a',
+            colorLight: '#ffffff',
+            correctLevel: QRCode.CorrectLevel.M
+          });
+        } else {
+          el.textContent = text;
+        }
+      }, 25);
+    }
+
+    // =========================================================================
+    // 3. TOASTS & MODALS
+    // =========================================================================
+    function showToast(type, title, msg) {
+      const box = document.getElementById('toast-box');
+      const styles = {
+        success: 'bg-emerald-50 border-emerald-300 text-emerald-950',
+        error: 'bg-rose-50 border-rose-300 text-rose-950',
+        info: 'bg-indigo-50 border-indigo-300 text-indigo-950'
+      }[type] || 'bg-slate-50 border-slate-300 text-slate-900';
+
+      box.innerHTML = `
+        <div class="animate-pop rounded-2xl p-4 border shadow-xl pointer-events-auto ${styles}">
+          <div class="flex justify-between items-start gap-2">
+            <div>
+              <p class="font-extrabold text-sm">${escapeHtml(title)}</p>
+              <p class="text-xs opacity-90 mt-1 leading-relaxed">${escapeHtml(msg)}</p>
+            </div>
+            <button onclick="document.getElementById('toast-box').innerHTML=''" class="p-1 opacity-60 hover:opacity-100">${ICONS.x}</button>
+          </div>
+        </div>`;
+      clearTimeout(window._toastTimer);
+      window._toastTimer = setTimeout(() => { box.innerHTML = ''; }, 5000);
+    }
+
+    function openModal(innerHTML) {
+      const overlay = document.getElementById('modal-overlay');
+      const card = document.getElementById('modal-card');
+      card.innerHTML = innerHTML;
+      overlay.classList.remove('hidden');
+      overlay.classList.add('flex');
+    }
+
+    function closeModal() {
+      const overlay = document.getElementById('modal-overlay');
+      overlay.classList.add('hidden');
+      overlay.classList.remove('flex');
+    }
+
+    function showConfirmModal({ title, message, confirmLabel = 'Confirm', danger = false, onConfirm }) {
+      window._pendingConfirmAction = onConfirm;
+      openModal(`
+        <div class="space-y-4">
+          <div class="flex items-start justify-between gap-2">
+            <h3 class="text-lg font-black text-slate-900">${escapeHtml(title)}</h3>
+            <button onclick="closeModal()" class="p-1.5 rounded-xl bg-slate-100 text-slate-500">${ICONS.x}</button>
+          </div>
+          <p class="text-sm text-slate-600 leading-relaxed">${escapeHtml(message)}</p>
+          <div class="grid grid-cols-2 gap-2.5 pt-2">
+            <button onclick="closeModal()" class="py-3 rounded-2xl bg-slate-100 text-slate-700 font-bold text-sm">Cancel</button>
+            <button onclick="executePendingConfirm()" class="py-3 rounded-2xl font-extrabold text-sm text-white ${danger ? 'bg-rose-600 hover:bg-rose-700' : 'vr-gradient'}">
+              ${escapeHtml(confirmLabel)}
+            </button>
+          </div>
+        </div>
+      `);
+    }
+
+    window.executePendingConfirm = async () => {
+      const fn = window._pendingConfirmAction;
+      window._pendingConfirmAction = null;
+      closeModal();
+      if (typeof fn === 'function') await fn();
+    };
+
+    // =========================================================================
+    // 4. FIREBASE INITIALIZATION (Persistent Cache + Secondary Staff Creator)
+    // =========================================================================
+    function getActiveConfig() {
+      const fileCfg = window.PDVR_FIREBASE_CONFIG || {};
+      if (fileCfg.apiKey && !String(fileCfg.apiKey).startsWith('PASTE_')) return fileCfg;
+      return null;
+    }
+
+    const activeFirebaseConfig = getActiveConfig();
+    let app = null;
+    let auth = null;
+    let db = null;
+    let secondaryAuth = null;
+
+    if (activeFirebaseConfig) {
+      app = initializeApp(activeFirebaseConfig);
+      auth = getAuth(app);
+      try {
+        db = initializeFirestore(app, {
+          localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() })
+        });
+      } catch {
+        db = getFirestore(app);
+      }
+      const secondaryApp = initializeApp(activeFirebaseConfig, 'StaffCreator');
+      secondaryAuth = getAuth(secondaryApp);
+    }
+
+    // =========================================================================
+    // 5. APPLICATION STATE
+    // =========================================================================
+    const urlParams = new URLSearchParams(window.location.search);
+    const portalParam = (urlParams.get('portal') || '').toLowerCase();
+    const hashParam = (window.location.hash || '').replace('#', '').toLowerCase();
+    const memberParam = normalizeMemberOrMobile(urlParams.get('member') || '');
+    const refParam = normalizeMemberOrMobile(urlParams.get('ref') || '');
+    const savedMemberId = (() => {
+      try { return localStorage.getItem('pdvr_last_member_id') || ''; } catch { return ''; }
+    })();
+
+    let initialRole = 'CUSTOMER';
+    if (portalParam === 'staff' || hashParam === 'staff') initialRole = 'STAFF';
+    else if (portalParam === 'admin' || hashParam === 'admin') initialRole = 'ADMIN';
+
+    const resolvedMember = memberParam || savedMemberId;
+
+    const state = {
+      role: initialRole,               // 'CUSTOMER' | 'STAFF' | 'ADMIN'
+      authReady: false,
+      authError: '',
+      authUser: null,                  // Firebase Auth user
+      staffProfile: null,              // { uid, staffId, displayName, role, active }
+      adminInitialized: null,          // boolean | null
+      defaultPlayPrice: 0,
+
+      // Customer state
+      customerTab: resolvedMember ? 'CARD' : 'REGISTER', // 'CARD' | 'HISTORY' | 'REFERRALS' | 'REGISTER'
+      customerPassId: resolvedMember || '',
+      activeCustomer: null,
+      regPhoto: '',
+      regRefCode: refParam || '',
+      customerUnsub: null,
+
+      // Staff state
+      staffTab: 'SCAN',                // 'SCAN' | 'REGISTER' | 'SHIFT'
+      scannedCustomer: null,
+      verifiedToken: null,
+      rejected: false,
+      qrScannerRunning: false,
+      shiftTxns: [],
+      shiftLoaded: false,
+
+      // Admin state
+      adminTab: 'OVERVIEW',            // 'OVERVIEW' | 'MEMBERS' | 'STAFF' | 'ACTIVITY' | 'SETTINGS'
+      adminSummary: null,
+      adminDaily: [],
+      adminLeaderboard: [],
+      adminMembers: [],
+      adminMembersCursor: null,
+      adminMembersSearch: '',
+      adminMembersMode: 'LIST',        // 'LIST' | 'SEARCH'
+      adminStaffList: [],
+      adminTxns: [],
+      adminTxnsCursor: null,
+      adminOverviewLoaded: false,
+      adminMembersLoaded: false,
+      adminStaffLoaded: false,
+      adminTxnsLoaded: false,
+
+      // Busy lock
+      busy: false
+    };
+
+    let html5QrScanner = null;
+    let deferredInstallPrompt = null;
+
+    // =========================================================================
+    // 6. PWA INSTALL & SERVICE WORKER
+    // =========================================================================
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('./sw.js').catch(() => {});
+      });
+    }
+
+    window.addEventListener('beforeinstallprompt', (e) => {
+      e.preventDefault();
+      deferredInstallPrompt = e;
+      const btn = document.getElementById('pwa-install-btn');
+      if (btn) {
+        btn.classList.remove('hidden');
+        btn.classList.add('flex');
+      }
+    });
+
+    window.triggerPWAInstall = async () => {
+      if (deferredInstallPrompt) {
+        deferredInstallPrompt.prompt();
+        await deferredInstallPrompt.userChoice;
+        deferredInstallPrompt = null;
+        document.getElementById('pwa-install-btn')?.classList.add('hidden');
+      } else {
+        openModal(`
+          <div class="space-y-4">
+            <div class="flex items-center justify-between">
+              <h3 class="text-lg font-black text-slate-900">Install App on Phone</h3>
+              <button onclick="closeModal()" class="p-1.5 rounded-xl bg-slate-100 text-slate-500">${ICONS.x}</button>
+            </div>
+            <p class="text-sm text-slate-600 leading-relaxed">
+              <strong>Android (Chrome):</strong> Tap the 3-dot menu and choose <strong>Add to Home screen</strong> or <strong>Install app</strong>.<br/><br/>
+              <strong>iPhone (Safari):</strong> Tap the <strong>Share</strong> icon at the bottom and select <strong>Add to Home Screen</strong>.
+            </p>
+            <button onclick="closeModal()" class="w-full py-3 rounded-2xl vr-gradient text-white font-extrabold text-sm">Got It</button>
+          </div>
+        `);
+      }
+    };
+
+    // =========================================================================
+    // 7. CAMERA QR SCANNER HELPERS
+    // =========================================================================
+    async function stopCameraScanner() {
+      if (state.qrScannerRunning && html5QrScanner) {
+        try { await html5QrScanner.stop(); } catch {}
+      }
+      state.qrScannerRunning = false;
+    }
+
+    window.toggleCameraQRScanner = async () => {
+      if (state.qrScannerRunning) {
+        await stopCameraScanner();
+        render();
+        return;
+      }
+      if (!window.Html5Qrcode) {
+        return showToast('error', 'Scanner Unavailable', 'Camera QR library failed to load. Use Member ID or Mobile search.');
+      }
+      state.qrScannerRunning = true;
+      render();
+
+      setTimeout(async () => {
+        try {
+          html5QrScanner = new Html5Qrcode('qr-reader');
+          await html5QrScanner.start(
+            { facingMode: 'environment' },
+            { fps: 10, qrbox: { width: 220, height: 220 } },
+            async (decodedText) => {
+              let extracted = decodedText.trim();
+              if (extracted.includes('member=')) {
+                try {
+                  const u = new URL(extracted);
+                  extracted = u.searchParams.get('member') || extracted;
+                } catch {}
+              }
+              await stopCameraScanner();
+              await window.lookupCustomerForStaff(extracted);
+            }
+          );
+        } catch {
+          state.qrScannerRunning = false;
+          render();
+          showToast('info', 'Camera Permission Required', 'Allow camera access over HTTPS or search by Member ID / Mobile below.');
+        }
+      }, 60);
+    };
+
+    // =========================================================================
+    // 8. AUTHENTICATION & BOOTSTRAP
+    // =========================================================================
+    async function checkSetupFlag() {
+      try {
+        const snap = await getDoc(doc(db, 'config', 'setup'));
+        if (snap.exists()) {
+          state.adminInitialized = Boolean(snap.data().adminInitialized);
+          state.defaultPlayPrice = Number(snap.data().defaultPlayPrice || 0);
+        } else {
+          state.adminInitialized = false;
+          state.defaultPlayPrice = 0;
+        }
+      } catch {
+        state.adminInitialized = true; // Safe default if rules/network restrict
+      }
+    }
+
+    async function loadStaffProfile(user) {
+      if (!user || user.isAnonymous) {
+        state.staffProfile = null;
+        return null;
+      }
+      try {
+        const snap = await getDoc(doc(db, 'staffUsers', user.uid));
+        if (!snap.exists()) {
+          state.staffProfile = null;
+          return null;
+        }
+        const data = snap.data();
+        if (!data.active) {
+          await signOut(auth);
+          state.staffProfile = null;
+          showToast('error', 'Account Disabled', 'This account has been deactivated by Admin.');
+          return null;
+        }
+        state.staffProfile = data;
+        return data;
+      } catch {
+        state.staffProfile = null;
+        return null;
+      }
+    }
+
+    if (auth) {
+      onAuthStateChanged(auth, async (user) => {
+        if (!user) {
+          // Maintain anonymous auth session for customer rules & setup check
+          try {
+            state.authError = '';
+            await signInAnonymously(auth);
+          } catch (err) {
+            const msg = String(err?.message || err?.code || '');
+            state.authError = msg.includes('referer') || msg.includes('403')
+              ? 'Firebase blocked this URL (403). Check Google Cloud API key Website Restrictions (add this domain) and ensure Anonymous + Email/Password are enabled in Firebase Authentication.'
+              : `Firebase Auth error: ${msg}`;
+            state.authReady = true;
+            render();
+          }
+          return;
+        }
+
+        state.authError = '';
+        state.authUser = user;
+        await checkSetupFlag();
+        await loadStaffProfile(user);
+        state.authReady = true;
+
+        if (state.role === 'CUSTOMER' && state.customerPassId) {
+          subscribeToCustomerCard(state.customerPassId);
+        }
+        render();
+      });
+    } else {
+      state.authReady = true;
+    }
+
+    window.switchPortal = async (targetRole) => {
+      await stopCameraScanner();
+      state.role = targetRole;
+      const q = targetRole === 'STAFF' ? 'portal=staff' : targetRole === 'ADMIN' ? 'portal=admin' : '';
+      safeReplaceUrl(q);
+      if (targetRole === 'CUSTOMER' && state.customerPassId && !state.activeCustomer) {
+        subscribeToCustomerCard(state.customerPassId);
+      }
+      render();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    };
+
+    window.handleFirstTimeAdminSetup = async (e) => {
+      e.preventDefault();
+      const username = document.getElementById('setup-username').value.trim();
+      const displayName = document.getElementById('setup-name').value.trim() || 'Owner Admin';
+      const password = document.getElementById('setup-password').value;
+
+      if (username.length < 3) return showToast('error', 'Invalid User ID', 'User ID must be at least 3 characters.');
+      if (password.length < 4) return showToast('error', 'PIN Too Short', 'PIN / Password must be at least 4 characters.');
+
+      state.busy = true;
+      render();
+      try {
+        const email = toInternalEmail(username, 'admin');
+        const cred = await createUserWithEmailAndPassword(auth, email, toInternalPin(password));
+        const nowIso = new Date().toISOString();
+        await setDoc(doc(db, 'staffUsers', cred.user.uid), {
+          uid: cred.user.uid,
+          staffId: username.toLowerCase(),
+          displayName,
+          role: 'admin',
+          active: true,
+          createdAt: nowIso
+        });
+        await setDoc(doc(db, 'config', 'setup'), {
+          adminInitialized: true,
+          defaultPlayPrice: 0,
+          updatedAt: nowIso
+        });
+        state.adminInitialized = true;
+        await loadStaffProfile(cred.user);
+        showToast('success', 'Admin Account Created', 'You are now signed in to Admin HQ.');
+      } catch (err) {
+        showToast('error', 'Setup Failed', err.message || 'Could not create admin account.');
+      } finally {
+        state.busy = false;
+        render();
+      }
+    };
+
+    window.handlePortalLogin = async (e, expectedRole) => {
+      e.preventDefault();
+      const username = document.getElementById('login-id').value.trim();
+      const password = document.getElementById('login-pw').value;
+      if (!username || !password) return showToast('error', 'Required', 'Enter your User ID and PIN.');
+
+      state.busy = true;
+      render();
+      try {
+        const domain = expectedRole === 'admin' ? 'admin' : 'staff';
+        const email = toInternalEmail(username, domain);
+        const cred = await signInWithEmailAndPassword(auth, email, toInternalPin(password));
+        const profile = await loadStaffProfile(cred.user);
+        if (!profile) {
+          await signOut(auth);
+          showToast('error', 'Access Denied', 'Account record not found.');
+          return;
+        }
+        if (expectedRole === 'admin' && profile.role !== 'admin') {
+          await signOut(auth);
+          showToast('error', 'Access Denied', 'Admin credentials required.');
+          return;
+        }
+        state.shiftLoaded = false;
+        state.adminOverviewLoaded = false;
+        showToast('success', 'Signed In', `Welcome, ${profile.displayName}`);
+      } catch {
+        showToast('error', 'Sign In Failed', 'Invalid ID or password.');
+      } finally {
+        state.busy = false;
+        render();
+      }
+    };
+
+    window.handleSignOut = async () => {
+      await stopCameraScanner();
+      state.staffProfile = null;
+      state.scannedCustomer = null;
+      state.verifiedToken = null;
+      state.shiftTxns = [];
+      state.shiftLoaded = false;
+      state.adminOverviewLoaded = false;
+      state.adminMembersLoaded = false;
+      state.adminStaffLoaded = false;
+      state.adminTxnsLoaded = false;
+      try { await signOut(auth); } catch {}
+      render();
+    };
+
+    // =========================================================================
+    // 9. CUSTOMER REALTIME LISTENER (1 Single Document — Minimal Reads!)
+    // =========================================================================
+    function subscribeToCustomerCard(memberId) {
+      if (!db || !memberId) return;
+      if (state.customerUnsub) {
+        state.customerUnsub();
+        state.customerUnsub = null;
+      }
+      const ref = doc(db, 'customers', memberId);
+      state.customerUnsub = onSnapshot(ref, (snap) => {
+        if (snap.exists()) {
+          state.activeCustomer = snap.data();
+          try { localStorage.setItem('pdvr_last_member_id', memberId); } catch {}
+          render();
+          checkAndShowUnreadPopups();
+        } else {
+          state.activeCustomer = null;
+          render();
+        }
+      }, () => {});
+    }
+
+    async function checkAndShowUnreadPopups() {
+      const cust = state.activeCustomer;
+      if (state.role !== 'CUSTOMER' || !cust || !Array.isArray(cust.unreadPopups) || cust.unreadPopups.length === 0) return;
+
+      const popup = cust.unreadPopups[0];
+      const remaining = cust.unreadPopups.slice(1);
+
+      // Persist dismissal in Firestore so it never pops up twice
+      try {
+        await updateDoc(doc(db, 'customers', cust.id), {
+          unreadPopups: remaining,
+          updatedAt: new Date().toISOString()
+        });
+      } catch {}
+
+      openModal(`
+        <div class="text-center space-y-4">
+          <div class="w-16 h-16 rounded-2xl mx-auto flex items-center justify-center vr-gradient text-white shadow-lg">
+            ${ICONS.gift}
+          </div>
+          <div>
+            <span class="px-3 py-1 rounded-full text-[11px] font-extrabold uppercase tracking-wider bg-emerald-100 text-emerald-800">
+              ${escapeHtml(popup.badge || 'Reward Update')}
+            </span>
+            <h3 class="text-xl font-black text-slate-900 mt-2.5">${escapeHtml(popup.title)}</h3>
+            <p class="text-sm text-slate-600 mt-1.5 leading-relaxed">${escapeHtml(popup.message)}</p>
+          </div>
+          <button onclick="closeModal()" class="w-full py-3.5 rounded-2xl vr-gradient text-white font-extrabold text-sm shadow-md">
+            Awesome, Got It
+          </button>
+        </div>
+      `);
+    }
+
+    // =========================================================================
+    // 10. CORE BUSINESS OPERATIONS (Registration, Stamp, Redeem, Undo)
+    // =========================================================================
+    function updateRegPhotoPreview() {
+      const box = document.getElementById('reg-preview-box');
+      if (!box) return render();
+      box.innerHTML = state.regPhoto
+        ? `<img src="${state.regPhoto}" class="w-full h-full object-cover" />`
+        : `<span class="text-xs font-bold text-slate-400">Selfie</span>`;
+    }
+
+    window.handlePhotoSelect = async (input) => {
+      const file = input.files?.[0];
+      if (!file) return;
+      try {
+        state.regPhoto = await compressPhotoFile(file);
+        updateRegPhotoPreview();
+      } catch (err) {
+        showToast('error', 'Photo Error', err.message || 'Could not process photo.');
+      }
+    };
+
+    window.generateAvatarForForm = () => {
+      const nameVal = document.getElementById('reg-name')?.value.trim() || 'VR';
+      state.regPhoto = makeDefaultAvatar(nameVal);
+      updateRegPhotoPreview();
+    };
+
+    async function findCustomerByIdOrMobile(rawQuery) {
+      const clean = normalizeMemberOrMobile(rawQuery);
+      if (!clean) return null;
+
+      if (clean.startsWith('PDVR-')) {
+        const snap = await getDoc(doc(db, 'customers', clean));
+        if (snap.exists()) return snap.data();
+      }
+
+      const digits = clean.replace(/\D/g, '');
+      if (digits.length >= 10) {
+        const q = query(collection(db, 'customers'), where('mobile', '==', digits), limit(1));
+        const snaps = await getDocs(q);
+        if (!snaps.empty) return snaps.docs[0].data();
+      }
+      return null;
+    }
+
+    window.submitRegistration = async (e, isSelfRegister) => {
+      e.preventDefault();
+      if (!db || state.busy) return;
+
+      const name = document.getElementById('reg-name').value.trim();
+      const mobile = document.getElementById('reg-mobile').value.replace(/\D/g, '');
+      const rawRef = document.getElementById('reg-ref').value.trim();
+      const refClean = rawRef.toUpperCase() === 'PDVR-' ? '' : normalizeMemberOrMobile(rawRef);
+
+      if (!name) return showToast('error', 'Missing Name', 'Please enter full name.');
+      if (mobile.length < 10) return showToast('error', 'Invalid Mobile', 'Enter a valid 10-digit mobile number.');
+      if (!state.regPhoto) return showToast('error', 'Photo Required', 'Capture a selfie or upload a photo first.');
+
+      state.busy = true;
+      render();
+
+      try {
+        // 1. Check duplicate mobile (1 read)
+        const dupSnap = await getDocs(query(collection(db, 'customers'), where('mobile', '==', mobile), limit(1)));
+        if (!dupSnap.empty) {
+          const existing = dupSnap.docs[0].data();
+          if (isSelfRegister) {
+            state.customerPassId = existing.id;
+            state.customerTab = 'CARD';
+            safeReplaceUrl(`member=${existing.id}`);
+            subscribeToCustomerCard(existing.id);
+            showToast('info', 'Existing Pass Found', `Welcome back, ${existing.name}! Loaded ${existing.id}.`);
+          } else {
+            showToast('error', 'Already Registered', `Mobile belongs to ${existing.name} (${existing.id}).`);
+          }
+          return;
+        }
+
+        // 2. Resolve optional referrer (1 read if entered)
+        let referrerDoc = null;
+        if (refClean) {
+          referrerDoc = await findCustomerByIdOrMobile(refClean);
+          if (!referrerDoc) {
+            showToast('error', 'Referrer Not Found', `No member found matching "${refClean}".`);
+            return;
+          }
+        }
+
+        // 3. Atomic transaction for unique Member ID + new customer + PENDING referral + daily stats
+        const nowIso = new Date().toISOString();
+        const dayKey = getDayKey();
+        let createdId = '';
+
+        await runTransaction(db, async (tx) => {
+          const counterRef = doc(db, 'counters', 'main');
+          const counterSnap = await tx.get(counterRef);
+          const nextNum = counterSnap.exists() ? Number(counterSnap.data().nextMemberNumber) : 1001;
+          createdId = `PDVR-${nextNum}`;
+
+          let freshReferrer = null;
+          let referrerRef = null;
+          if (referrerDoc) {
+            referrerRef = doc(db, 'customers', referrerDoc.id);
+            const rSnap = await tx.get(referrerRef);
+            if (rSnap.exists()) freshReferrer = rSnap.data();
+          }
+
+          const newCustomer = {
+            id: createdId,
+            name,
+            nameLower: name.toLowerCase(),
+            mobile,
+            photo: state.regPhoto,
+            stamps: 0,
+            bankedFreePlays: 0,
+            freeReady: false,
+            freeRedeemed: 0,
+            paidPlays: 0,
+            referredBy: freshReferrer ? freshReferrer.id : null,
+            referredByRewarded: false,
+            qualifiedReferrals: 0,
+            referralsList: [],
+            recentHistory: [],
+            unreadPopups: isSelfRegister ? [{
+              id: 'POP-WELCOME',
+              iconType: 'gift',
+              badge: 'PASS READY',
+              title: `Welcome, ${name}`,
+              message: `Your Member ID is ${createdId}. Show your QR code at the VR counter after every paid play to collect stamps.`,
+              createdAt: nowIso
+            }] : [],
+            joined: nowIso,
+            updatedAt: nowIso
+          };
+
+          if (counterSnap.exists()) {
+            tx.update(counterRef, { nextMemberNumber: nextNum + 1 });
+          } else {
+            tx.set(counterRef, { nextMemberNumber: nextNum + 1 });
+          }
+
+          tx.set(doc(db, 'customers', createdId), newCustomer);
+
+          // Add PENDING referral to referrer's embedded list (bonus added ONLY after 1st paid play)
+          if (freshReferrer && referrerRef) {
+            const updatedRefs = [...(freshReferrer.referralsList || []), {
+              refereeId: createdId,
+              refereeName: name,
+              status: 'PENDING',
+              joinedAt: nowIso,
+              qualifiedAt: null
+            }];
+            tx.update(referrerRef, {
+              referralsList: updatedRefs,
+              updatedAt: nowIso
+            });
+          }
+
+          tx.set(doc(db, 'stats', 'summary'), {
+            totalMembers: increment(1),
+            totalPaidPlays: increment(0),
+            totalFreeRedeemed: increment(0),
+            totalReferralBonuses: increment(0),
+            updatedAt: nowIso
+          }, { merge: true });
+
+          tx.set(doc(db, 'stats_daily', dayKey), {
+            dayKey,
+            newSignups: increment(1),
+            paidPlays: increment(0),
+            freeRedeemed: increment(0),
+            referralBonuses: increment(0),
+            updatedAt: nowIso
+          }, { merge: true });
+        });
+
+        state.regPhoto = '';
+        state.regRefCode = '';
+        state.adminMembersLoaded = false;
+        state.adminOverviewLoaded = false;
+
+        if (isSelfRegister) {
+          state.customerPassId = createdId;
+          state.customerTab = 'CARD';
+          safeReplaceUrl(`member=${createdId}`);
+          subscribeToCustomerCard(createdId);
+        } else if (state.role === 'ADMIN') {
+          closeModal();
+          showToast('success', 'Member Added', `${name} (${createdId}) created.`);
+          await window.loadAdminMembers(true);
+        } else {
+          state.staffTab = 'SCAN';
+          await window.lookupCustomerForStaff(createdId);
+          showToast('success', 'Player Registered', `${name} (${createdId}) created and ready to verify.`);
+        }
+      } catch (err) {
+        showToast('error', 'Registration Failed', err.message || 'Please try again.');
+      } finally {
+        state.busy = false;
+        render();
+      }
+    };
+
+    window.customerLookupPass = async (e) => {
+      e.preventDefault();
+      if (!db || state.busy) return;
+      const input = document.getElementById('lookup-pass-input').value;
+      state.busy = true;
+      render();
+      try {
+        const found = await findCustomerByIdOrMobile(input);
+        if (!found) {
+          return showToast('error', 'Pass Not Found', 'Check your Member ID or 10-digit mobile number.');
+        }
+        state.customerPassId = found.id;
+        state.customerTab = 'CARD';
+        safeReplaceUrl(`member=${found.id}`);
+        subscribeToCustomerCard(found.id);
+      } catch (err) {
+        showToast('error', 'Lookup Failed', err.message);
+      } finally {
+        state.busy = false;
+        render();
+      }
+    };
+
+    window.switchCustomerPass = () => {
+      if (state.customerUnsub) {
+        state.customerUnsub();
+        state.customerUnsub = null;
+      }
+      state.customerPassId = '';
+      state.activeCustomer = null;
+      try { localStorage.removeItem('pdvr_last_member_id'); } catch {}
+      safeReplaceUrl('');
+      render();
+    };
+
+    // =========================================================================
+    // 11. STAFF ACTIONS (Lookup, Verify, Stamp + Referral Qualification, Redeem, Undo)
+    // =========================================================================
+    window.lookupCustomerForStaff = async (overrideQuery) => {
+      if (!db || state.busy) return;
+      const qVal = overrideQuery || document.getElementById('staff-search-input')?.value || '';
+      if (!qVal.trim()) return showToast('error', 'Enter ID or Mobile', 'Scan QR or type Member ID / mobile number.');
+
+      state.busy = true;
+      render();
+      try {
+        const found = await findCustomerByIdOrMobile(qVal);
+        if (!found) {
+          state.scannedCustomer = null;
+          state.verifiedToken = null;
+          state.rejected = false;
+          showToast('error', 'Not Found', `No member matches "${qVal.trim()}".`);
+        } else {
+          state.scannedCustomer = found;
+          state.verifiedToken = null;
+          state.rejected = false;
+        }
+      } catch (err) {
+        showToast('error', 'Search Error', err.message);
+      } finally {
+        state.busy = false;
+        render();
+      }
+    };
+
+    window.verifyCustomerPhoto = () => {
+      state.verifiedToken = 'TOK-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6);
+      state.rejected = false;
+      showToast('success', 'Customer Verified', 'Photo confirmed. Stamp & Redeem unlocked.');
+      render();
+    };
+
+    window.rejectCustomerPhoto = () => {
+      state.verifiedToken = null;
+      state.rejected = true;
+      showToast('error', 'Verification Rejected', 'Identity mismatch. Actions blocked.');
+      render();
+    };
+
+    // Helper: add N stamps cleanly without ever losing a 9th/overflow free play
+    function applyStampsToAccount(stamps, bankedFreePlays, deltaStamps) {
+      const total = Math.max(0, (bankedFreePlays * 9) + stamps + deltaStamps);
+      const nextBanked = Math.floor(total / 9);
+      const nextStamps = total % 9;
+      return {
+        stamps: nextStamps,
+        bankedFreePlays: nextBanked,
+        freeReady: nextBanked > 0
+      };
+    }
+
+    window.addPaidStamp = async () => {
+      if (!state.verifiedToken || !state.scannedCustomer || !state.staffProfile || state.busy) {
+        return showToast('error', 'Verification Needed', 'Verify customer photo first.');
+      }
+
+      state.busy = true;
+      render();
+
+      const staff = state.staffProfile;
+      const custId = state.scannedCustomer.id;
+      const nowIso = new Date().toISOString();
+      const dayKey = getDayKey();
+      const txnId = 'TXN-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6).toUpperCase();
+      let bonusTxnId = null;
+      let bonusInfo = '';
+
+      try {
+        let updatedCustomerSnapshot = null;
+        let createdMainTxn = null;
+
+        await runTransaction(db, async (tx) => {
+          const custRef = doc(db, 'customers', custId);
+          const custSnap = await tx.get(custRef);
+          if (!custSnap.exists()) throw new Error('Customer record no longer exists.');
+          const cust = custSnap.data();
+
+          let referrerRef = null;
+          let referrer = null;
+          if (cust.referredBy && !cust.referredByRewarded) {
+            referrerRef = doc(db, 'customers', cust.referredBy);
+            const refSnap = await tx.get(referrerRef);
+            if (refSnap.exists()) referrer = refSnap.data();
+          }
+
+          const nextCounters = applyStampsToAccount(cust.stamps || 0, cust.bankedFreePlays || 0, 1);
+          const stampChange = nextCounters.stamps - (cust.stamps || 0);
+          const bankedChange = nextCounters.bankedFreePlays - (cust.bankedFreePlays || 0);
+
+          const customerPopups = [...(cust.unreadPopups || [])];
+          if (bankedChange > 0) {
+            customerPopups.push({
+              id: 'POP-' + Date.now(),
+              iconType: 'gift',
+              badge: 'FREE PLAY UNLOCKED',
+              title: '10th VR Play FREE Ready',
+              message: `Great job ${cust.name}! You collected 9 stamps and unlocked a FREE VR play!`,
+              createdAt: nowIso
+            });
+          } else {
+            customerPopups.push({
+              id: 'POP-' + Date.now(),
+              iconType: 'bolt',
+              badge: 'STAMP ADDED',
+              title: `+1 Stamp (${nextCounters.stamps}/9)`,
+              message: `Paid play recorded. ${9 - nextCounters.stamps} more stamp(s) until your next FREE VR play.`,
+              createdAt: nowIso
+            });
+          }
+
+          const histEntry = {
+            id: txnId,
+            type: 'PAID_PLAY',
+            delta: bankedChange > 0 ? '+1 Stamp (Free Play Unlocked)' : '+1 Stamp',
+            stampsAfter: nextCounters.stamps,
+            staffId: staff.staffId,
+            staffName: staff.displayName,
+            time: nowIso,
+            note: ''
+          };
+
+          const shouldRewardReferrer = Boolean(referrer && referrerRef && !cust.referredByRewarded);
+
+          updatedCustomerSnapshot = {
+            ...cust,
+            stamps: nextCounters.stamps,
+            bankedFreePlays: nextCounters.bankedFreePlays,
+            freeReady: nextCounters.freeReady,
+            paidPlays: (cust.paidPlays || 0) + 1,
+            referredByRewarded: cust.referredByRewarded || shouldRewardReferrer,
+            recentHistory: [histEntry, ...(cust.recentHistory || [])].slice(0, 40),
+            unreadPopups: customerPopups.slice(-20),
+            updatedAt: nowIso
+          };
+
+          tx.update(custRef, {
+            stamps: updatedCustomerSnapshot.stamps,
+            bankedFreePlays: updatedCustomerSnapshot.bankedFreePlays,
+            freeReady: updatedCustomerSnapshot.freeReady,
+            paidPlays: updatedCustomerSnapshot.paidPlays,
+            referredByRewarded: updatedCustomerSnapshot.referredByRewarded,
+            recentHistory: updatedCustomerSnapshot.recentHistory,
+            unreadPopups: updatedCustomerSnapshot.unreadPopups,
+            updatedAt: nowIso
+          });
+
+          createdMainTxn = {
+            id: txnId,
+            customerId: cust.id,
+            customerName: cust.name,
+            type: 'PAID_PLAY',
+            delta: '+1 Stamp',
+            stampChange,
+            bankedChange,
+            staffId: staff.staffId,
+            staffName: staff.displayName,
+            time: nowIso,
+            dayKey,
+            undone: false,
+            undoneBy: null,
+            undoReason: null,
+            qualifiedReferrerId: shouldRewardReferrer ? referrer.id : null
+          };
+          tx.set(doc(db, 'transactions', txnId), createdMainTxn);
+
+          // Qualify referral ONLY after the referred player's 1st paid play
+          if (shouldRewardReferrer) {
+            bonusTxnId = 'TXN-REF-' + Date.now() + '-' + Math.random().toString(36).slice(2, 5).toUpperCase();
+            const refNext = applyStampsToAccount(referrer.stamps || 0, referrer.bankedFreePlays || 0, 1);
+
+            const updatedRefList = (referrer.referralsList || []).map(item =>
+              item.refereeId === cust.id
+                ? { ...item, status: 'QUALIFIED', qualifiedAt: nowIso }
+                : item
+            );
+            if (!updatedRefList.some(item => item.refereeId === cust.id)) {
+              updatedRefList.push({
+                refereeId: cust.id,
+                refereeName: cust.name,
+                status: 'QUALIFIED',
+                joinedAt: cust.joined,
+                qualifiedAt: nowIso
+              });
+            }
+
+            const refPopups = [...(referrer.unreadPopups || []), {
+              id: 'POP-REF-' + Date.now(),
+              iconType: 'gift',
+              badge: 'REFERRAL REWARD',
+              title: 'Free Stamp Received',
+              message: `Congratulations! You received 1 free stamp for referring ${cust.name}!`,
+              createdAt: nowIso
+            }].slice(-20);
+
+            const refHistEntry = {
+              id: bonusTxnId,
+              type: 'REFERRAL_BONUS',
+              delta: '+1 Referral Stamp',
+              stampsAfter: refNext.stamps,
+              staffId: 'SYSTEM',
+              staffName: 'Referral Reward',
+              time: nowIso,
+              note: `Referred ${cust.name} (${cust.id})`
+            };
+
+            tx.update(referrerRef, {
+              stamps: refNext.stamps,
+              bankedFreePlays: refNext.bankedFreePlays,
+              freeReady: refNext.freeReady,
+              qualifiedReferrals: (referrer.qualifiedReferrals || 0) + 1,
+              referralsList: updatedRefList,
+              recentHistory: [refHistEntry, ...(referrer.recentHistory || [])].slice(0, 40),
+              unreadPopups: refPopups,
+              updatedAt: nowIso
+            });
+
+            tx.set(doc(db, 'transactions', bonusTxnId), {
+              id: bonusTxnId,
+              customerId: referrer.id,
+              customerName: referrer.name,
+              type: 'REFERRAL_BONUS',
+              delta: '+1 Referral Stamp',
+              stampChange: refNext.stamps - (referrer.stamps || 0),
+              bankedChange: refNext.bankedFreePlays - (referrer.bankedFreePlays || 0),
+              staffId: staff.staffId,
+              staffName: staff.displayName,
+              time: nowIso,
+              dayKey,
+              undone: false,
+              undoneBy: null,
+              undoReason: null,
+              qualifiedReferrerId: null,
+              note: `1st paid play by ${cust.name} (${cust.id})`
+            });
+
+            bonusInfo = ` Referrer ${referrer.name} (${referrer.id}) received +1 free stamp!`;
+          }
+
+          tx.set(doc(db, 'stats', 'summary'), {
+            totalMembers: increment(0),
+            totalPaidPlays: increment(1),
+            totalFreeRedeemed: increment(0),
+            totalReferralBonuses: increment(shouldRewardReferrer ? 1 : 0),
+            updatedAt: nowIso
+          }, { merge: true });
+
+          tx.set(doc(db, 'stats_daily', dayKey), {
+            dayKey,
+            newSignups: increment(0),
+            paidPlays: increment(1),
+            freeRedeemed: increment(0),
+            referralBonuses: increment(shouldRewardReferrer ? 1 : 0),
+            updatedAt: nowIso
+          }, { merge: true });
+        });
+
+        state.verifiedToken = null;
+        state.scannedCustomer = updatedCustomerSnapshot;
+        if (createdMainTxn) state.shiftTxns.unshift(createdMainTxn);
+        state.adminOverviewLoaded = false;
+        state.adminTxnsLoaded = false;
+
+        showToast(
+          'success',
+          `+1 Stamp Added (${updatedCustomerSnapshot.stamps}/9)`,
+          (updatedCustomerSnapshot.bankedFreePlays > 0 ? `${updatedCustomerSnapshot.bankedFreePlays} Free Play(s) Ready! ` : 'Stamp saved.') + bonusInfo
+        );
+      } catch (err) {
+        showToast('error', 'Stamp Failed', err.message || 'Could not save stamp.');
+      } finally {
+        state.busy = false;
+        render();
+      }
+    };
+
+    window.redeemFreePlay = async () => {
+      if (!state.verifiedToken || !state.scannedCustomer || !state.staffProfile || state.busy) {
+        return showToast('error', 'Verification Needed', 'Verify customer photo first.');
+      }
+      if ((state.scannedCustomer.bankedFreePlays || 0) <= 0) {
+        return showToast('error', 'Not Eligible', 'No free plays available on this card.');
+      }
+
+      state.busy = true;
+      render();
+
+      const staff = state.staffProfile;
+      const custId = state.scannedCustomer.id;
+      const nowIso = new Date().toISOString();
+      const dayKey = getDayKey();
+      const txnId = 'TXN-FREE-' + Date.now() + '-' + Math.random().toString(36).slice(2, 5).toUpperCase();
+
+      try {
+        let updatedCustomerSnapshot = null;
+        let createdTxn = null;
+
+        await runTransaction(db, async (tx) => {
+          const custRef = doc(db, 'customers', custId);
+          const custSnap = await tx.get(custRef);
+          if (!custSnap.exists()) throw new Error('Customer not found.');
+          const cust = custSnap.data();
+
+          const currentBanked = cust.bankedFreePlays || 0;
+          if (currentBanked <= 0) throw new Error('No free plays available.');
+
+          const nextBanked = currentBanked - 1;
+          const nextFreeReady = nextBanked > 0;
+
+          const histEntry = {
+            id: txnId,
+            type: 'FREE_REDEEMED',
+            delta: '1 Free Play Used',
+            stampsAfter: cust.stamps || 0,
+            staffId: staff.staffId,
+            staffName: staff.displayName,
+            time: nowIso,
+            note: ''
+          };
+
+          const popups = [...(cust.unreadPopups || []), {
+            id: 'POP-FREE-' + Date.now(),
+            iconType: 'gift',
+            badge: 'FREE PLAY REDEEMED',
+            title: 'Enjoy Your Free VR Play',
+            message: `Your free VR session has been redeemed. Current card progress: ${cust.stamps || 0}/9 stamps.`,
+            createdAt: nowIso
+          }].slice(-20);
+
+          updatedCustomerSnapshot = {
+            ...cust,
+            bankedFreePlays: nextBanked,
+            freeReady: nextFreeReady,
+            freeRedeemed: (cust.freeRedeemed || 0) + 1,
+            recentHistory: [histEntry, ...(cust.recentHistory || [])].slice(0, 40),
+            unreadPopups: popups,
+            updatedAt: nowIso
+          };
+
+          tx.update(custRef, {
+            bankedFreePlays: nextBanked,
+            freeReady: nextFreeReady,
+            freeRedeemed: updatedCustomerSnapshot.freeRedeemed,
+            recentHistory: updatedCustomerSnapshot.recentHistory,
+            unreadPopups: popups,
+            updatedAt: nowIso
+          });
+
+          createdTxn = {
+            id: txnId,
+            customerId: cust.id,
+            customerName: cust.name,
+            type: 'FREE_REDEEMED',
+            delta: '1 Free Play Used',
+            stampChange: 0,
+            bankedChange: -1,
+            staffId: staff.staffId,
+            staffName: staff.displayName,
+            time: nowIso,
+            dayKey,
+            undone: false,
+            undoneBy: null,
+            undoReason: null,
+            qualifiedReferrerId: null
+          };
+          tx.set(doc(db, 'transactions', txnId), createdTxn);
+
+          tx.set(doc(db, 'stats', 'summary'), {
+            totalMembers: increment(0),
+            totalPaidPlays: increment(0),
+            totalFreeRedeemed: increment(1),
+            totalReferralBonuses: increment(0),
+            updatedAt: nowIso
+          }, { merge: true });
+
+          tx.set(doc(db, 'stats_daily', dayKey), {
+            dayKey,
+            newSignups: increment(0),
+            paidPlays: increment(0),
+            freeRedeemed: increment(1),
+            referralBonuses: increment(0),
+            updatedAt: nowIso
+          }, { merge: true });
+        });
+
+        state.verifiedToken = null;
+        state.scannedCustomer = updatedCustomerSnapshot;
+        if (createdTxn) state.shiftTxns.unshift(createdTxn);
+        state.adminOverviewLoaded = false;
+        state.adminTxnsLoaded = false;
+
+        showToast('success', 'Free Play Redeemed', `${updatedCustomerSnapshot.name} redeemed 1 free VR session.`);
+      } catch (err) {
+        showToast('error', 'Redeem Failed', err.message || 'Could not redeem free play.');
+      } finally {
+        state.busy = false;
+        render();
+      }
+    };
+
+    window.promptUndoTransaction = (txnId) => {
+      openModal(`
+        <form onsubmit="confirmUndoTransaction(event, '${escapeHtml(txnId)}')" class="space-y-4">
+          <div class="flex items-center justify-between">
+            <h3 class="text-lg font-black text-slate-900">Undo Transaction</h3>
+            <button type="button" onclick="closeModal()" class="p-1.5 rounded-xl bg-slate-100 text-slate-500">${ICONS.x}</button>
+          </div>
+          <p class="text-xs text-slate-600 leading-relaxed">
+            This will safely reverse the stamp or free play change on the customer's card and log a VOID audit entry.
+          </p>
+          <div>
+            <label class="text-xs font-bold text-slate-700 block mb-1">Reason for Undo *</label>
+            <input id="undo-reason-input" type="text" required placeholder="e.g. Accidental double tap"
+              class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm" />
+          </div>
+          <div class="grid grid-cols-2 gap-2.5">
+            <button type="button" onclick="closeModal()" class="py-3 rounded-2xl bg-slate-100 text-slate-700 font-bold text-sm">Cancel</button>
+            <button type="submit" class="py-3 rounded-2xl bg-rose-600 text-white font-extrabold text-sm">Confirm Undo</button>
+          </div>
+        </form>
+      `);
+    };
+
+    window.confirmUndoTransaction = async (e, txnId) => {
+      e.preventDefault();
+      const reason = document.getElementById('undo-reason-input').value.trim();
+      closeModal();
+      if (!reason || !state.staffProfile || state.busy) return;
+
+      state.busy = true;
+      render();
+      const staff = state.staffProfile;
+      const nowIso = new Date().toISOString();
+      const voidTxnId = 'TXN-VOID-' + Date.now() + '-' + Math.random().toString(36).slice(2, 5).toUpperCase();
+
+      try {
+        await runTransaction(db, async (tx) => {
+          const txnRef = doc(db, 'transactions', txnId);
+          const txnSnap = await tx.get(txnRef);
+          if (!txnSnap.exists()) throw new Error('Transaction not found.');
+          const txn = txnSnap.data();
+          if (txn.undone) throw new Error('Transaction was already undone.');
+          if (txn.type !== 'PAID_PLAY' && txn.type !== 'FREE_REDEEMED') {
+            throw new Error('Only Paid Play or Free Redeemed transactions can be undone here.');
+          }
+
+          const custRef = doc(db, 'customers', txn.customerId);
+          const custSnap = await tx.get(custRef);
+          if (!custSnap.exists()) throw new Error('Customer not found.');
+          const cust = custSnap.data();
+
+          let referrerRef = null;
+          let referrer = null;
+          if (txn.qualifiedReferrerId) {
+            referrerRef = doc(db, 'customers', txn.qualifiedReferrerId);
+            const rSnap = await tx.get(referrerRef);
+            if (rSnap.exists()) referrer = rSnap.data();
+          }
+
+          let nextCounters = { stamps: cust.stamps || 0, bankedFreePlays: cust.bankedFreePlays || 0, freeReady: Boolean(cust.freeReady) };
+          let nextPaidPlays = cust.paidPlays || 0;
+          let nextFreeRedeemed = cust.freeRedeemed || 0;
+
+          if (txn.type === 'PAID_PLAY') {
+            nextCounters = applyStampsToAccount(cust.stamps || 0, cust.bankedFreePlays || 0, -1);
+            nextPaidPlays = Math.max(0, nextPaidPlays - 1);
+          } else if (txn.type === 'FREE_REDEEMED') {
+            const restoredBanked = (cust.bankedFreePlays || 0) + 1;
+            nextCounters = { stamps: cust.stamps || 0, bankedFreePlays: restoredBanked, freeReady: restoredBanked > 0 };
+            nextFreeRedeemed = Math.max(0, nextFreeRedeemed - 1);
+          }
+
+          const voidHist = {
+            id: voidTxnId,
+            type: 'VOID',
+            delta: `Undid ${txn.type}`,
+            stampsAfter: nextCounters.stamps,
+            staffId: staff.staffId,
+            staffName: staff.displayName,
+            time: nowIso,
+            note: reason
+          };
+
+          tx.update(custRef, {
+            stamps: nextCounters.stamps,
+            bankedFreePlays: nextCounters.bankedFreePlays,
+            freeReady: nextCounters.freeReady,
+            paidPlays: nextPaidPlays,
+            freeRedeemed: nextFreeRedeemed,
+            referredByRewarded: txn.qualifiedReferrerId ? false : cust.referredByRewarded,
+            recentHistory: [voidHist, ...(cust.recentHistory || [])].slice(0, 40),
+            updatedAt: nowIso
+          });
+
+          // If this paid play had qualified a referral bonus, reverse it too
+          if (referrer && referrerRef) {
+            const refRev = applyStampsToAccount(referrer.stamps || 0, referrer.bankedFreePlays || 0, -1);
+            const revList = (referrer.referralsList || []).map(item =>
+              item.refereeId === cust.id ? { ...item, status: 'PENDING', qualifiedAt: null } : item
+            );
+            tx.update(referrerRef, {
+              stamps: refRev.stamps,
+              bankedFreePlays: refRev.bankedFreePlays,
+              freeReady: refRev.freeReady,
+              qualifiedReferrals: Math.max(0, (referrer.qualifiedReferrals || 0) - 1),
+              referralsList: revList,
+              recentHistory: [{
+                id: voidTxnId + '-REF',
+                type: 'VOID',
+                delta: 'Referral Reversed',
+                stampsAfter: refRev.stamps,
+                staffId: staff.staffId,
+                staffName: staff.displayName,
+                time: nowIso,
+                note: reason
+              }, ...(referrer.recentHistory || [])].slice(0, 40),
+              updatedAt: nowIso
+            });
+          }
+
+          tx.update(txnRef, {
+            undone: true,
+            undoneBy: staff.staffId,
+            undoReason: reason,
+            undoneAt: nowIso
+          });
+
+          tx.set(doc(db, 'transactions', voidTxnId), {
+            id: voidTxnId,
+            customerId: cust.id,
+            customerName: cust.name,
+            type: 'VOID',
+            delta: `Undid ${txn.id}`,
+            stampChange: nextCounters.stamps - (cust.stamps || 0),
+            bankedChange: nextCounters.bankedFreePlays - (cust.bankedFreePlays || 0),
+            staffId: staff.staffId,
+            staffName: staff.displayName,
+            time: nowIso,
+            dayKey: getDayKey(),
+            undone: false,
+            undoneBy: null,
+            undoReason: null,
+            qualifiedReferrerId: null,
+            note: reason
+          });
+
+          const txnDay = txn.dayKey || getDayKey();
+          if (txn.type === 'PAID_PLAY') {
+            tx.set(doc(db, 'stats', 'summary'), {
+              totalMembers: increment(0),
+              totalPaidPlays: increment(-1),
+              totalFreeRedeemed: increment(0),
+              totalReferralBonuses: increment(referrer ? -1 : 0),
+              updatedAt: nowIso
+            }, { merge: true });
+            tx.set(doc(db, 'stats_daily', txnDay), {
+              dayKey: txnDay,
+              newSignups: increment(0),
+              paidPlays: increment(-1),
+              freeRedeemed: increment(0),
+              referralBonuses: increment(referrer ? -1 : 0),
+              updatedAt: nowIso
+            }, { merge: true });
+          } else if (txn.type === 'FREE_REDEEMED') {
+            tx.set(doc(db, 'stats', 'summary'), {
+              totalMembers: increment(0),
+              totalPaidPlays: increment(0),
+              totalFreeRedeemed: increment(-1),
+              totalReferralBonuses: increment(0),
+              updatedAt: nowIso
+            }, { merge: true });
+            tx.set(doc(db, 'stats_daily', txnDay), {
+              dayKey: txnDay,
+              newSignups: increment(0),
+              paidPlays: increment(0),
+              freeRedeemed: increment(-1),
+              referralBonuses: increment(0),
+              updatedAt: nowIso
+            }, { merge: true });
+          }
+        });
+
+        // Update local caches
+        state.shiftTxns = state.shiftTxns.map(t => t.id === txnId ? { ...t, undone: true, undoReason: reason } : t);
+        state.adminTxns = state.adminTxns.map(t => t.id === txnId ? { ...t, undone: true, undoReason: reason } : t);
+        if (state.scannedCustomer) {
+          const fresh = await findCustomerByIdOrMobile(state.scannedCustomer.id);
+          if (fresh) state.scannedCustomer = fresh;
+        }
+        state.adminOverviewLoaded = false;
+        showToast('success', 'Transaction Undone', 'Card balance and reports updated.');
+      } catch (err) {
+        showToast('error', 'Undo Failed', err.message || 'Could not reverse transaction.');
+      } finally {
+        state.busy = false;
+        render();
+      }
+    };
+
+    async function loadStaffShiftTxns(force = false) {
+      if (!db || !state.staffProfile || (state.shiftLoaded && !force)) return;
+      try {
+        const snaps = await getDocs(query(collection(db, 'transactions'), orderBy('time', 'desc'), limit(50)));
+        const myId = state.staffProfile.staffId;
+        state.shiftTxns = snaps.docs.map(d => d.data()).filter(t => t.staffId === myId);
+        state.shiftLoaded = true;
+        render();
+      } catch {}
+    }
+
+    // =========================================================================
+    // 12. ADMIN DATA LOADERS & ACTIONS (Minimized Reads + Export/Import)
+    // =========================================================================
+    async function loadAdminOverview(force = false) {
+      if (!db || (state.adminOverviewLoaded && !force)) return;
+      try {
+        const summarySnap = await getDoc(doc(db, 'stats', 'summary'));
+        state.adminSummary = summarySnap.exists()
+          ? summarySnap.data()
+          : { totalMembers: 0, totalPaidPlays: 0, totalFreeRedeemed: 0, totalReferralBonuses: 0 };
+
+        // Last 7 days daily stats (7 reads max)
+        const dailyPromises = [];
+        for (let i = 6; i >= 0; i--) {
+          const dt = new Date(Date.now() - i * 86400000);
+          const dk = getDayKey(dt);
+          dailyPromises.push(getDoc(doc(db, 'stats_daily', dk)).then(s => ({
+            dayKey: dk,
+            label: dt.toLocaleDateString(undefined, { weekday: 'short' }),
+            ...(s.exists() ? s.data() : { newSignups: 0, paidPlays: 0, freeRedeemed: 0, referralBonuses: 0 })
+          })));
+        }
+        state.adminDaily = await Promise.all(dailyPromises);
+
+        // Top 10 Referrers Leaderboard (10 reads max)
+        const lbSnap = await getDocs(query(collection(db, 'customers'), orderBy('qualifiedReferrals', 'desc'), limit(10)));
+        state.adminLeaderboard = lbSnap.docs.map(d => d.data()).filter(c => (c.qualifiedReferrals || 0) > 0);
+
+        state.adminOverviewLoaded = true;
+        render();
+      } catch (err) {
+        showToast('error', 'Load Error', err.message);
+      }
+    }
+
+    window.loadAdminMembers = async (reset = false) => {
+      if (!db) return;
+      if (!reset && state.adminMembersLoaded && !state.adminMembersCursor) return;
+      try {
+        const constraints = [orderBy('joined', 'desc'), limit(25)];
+        if (!reset && state.adminMembersCursor) {
+          constraints.push(startAfter(state.adminMembersCursor));
+        }
+        const snaps = await getDocs(query(collection(db, 'customers'), ...constraints));
+        const rows = snaps.docs.map(d => d.data());
+        state.adminMembers = reset ? rows : [...state.adminMembers, ...rows];
+        state.adminMembersCursor = snaps.docs.length === 25 ? snaps.docs[snaps.docs.length - 1] : null;
+        state.adminMembersMode = 'LIST';
+        state.adminMembersLoaded = true;
+        render();
+      } catch (err) {
+        showToast('error', 'Members Error', err.message);
+      }
+    };
+
+    window.searchAdminMembers = async (e) => {
+      if (e) e.preventDefault();
+      const raw = document.getElementById('admin-member-search')?.value.trim() || '';
+      state.adminMembersSearch = raw;
+      if (!raw) return window.loadAdminMembers(true);
+
+      try {
+        const direct = await findCustomerByIdOrMobile(raw);
+        if (direct) {
+          state.adminMembers = [direct];
+          state.adminMembersMode = 'SEARCH';
+          state.adminMembersCursor = null;
+          render();
+          return;
+        }
+        const qLower = raw.toLowerCase();
+        const snaps = await getDocs(query(
+          collection(db, 'customers'),
+          where('nameLower', '>=', qLower),
+          where('nameLower', '<=', qLower + '\uf8ff'),
+          limit(20)
+        ));
+        state.adminMembers = snaps.docs.map(d => d.data());
+        state.adminMembersMode = 'SEARCH';
+        state.adminMembersCursor = null;
+        render();
+      } catch (err) {
+        showToast('error', 'Search Error', err.message);
+      }
+    };
+
+    window.loadAdminStaff = async (force = false) => {
+      if (!db || (state.adminStaffLoaded && !force)) return;
+      try {
+        const snaps = await getDocs(collection(db, 'staffUsers'));
+        state.adminStaffList = snaps.docs.map(d => d.data());
+        state.adminStaffLoaded = true;
+        render();
+      } catch (err) {
+        showToast('error', 'Staff Load Error', err.message);
+      }
+    };
+
+    window.loadAdminTxns = async (reset = false) => {
+      if (!db) return;
+      try {
+        const constraints = [orderBy('time', 'desc'), limit(25)];
+        if (!reset && state.adminTxnsCursor) constraints.push(startAfter(state.adminTxnsCursor));
+        const snaps = await getDocs(query(collection(db, 'transactions'), ...constraints));
+        const rows = snaps.docs.map(d => d.data());
+        state.adminTxns = reset ? rows : [...state.adminTxns, ...rows];
+        state.adminTxnsCursor = snaps.docs.length === 25 ? snaps.docs[snaps.docs.length - 1] : null;
+        state.adminTxnsLoaded = true;
+        render();
+      } catch (err) {
+        showToast('error', 'Transactions Error', err.message);
+      }
+    };
+
+    window.createStaffAccount = async (e) => {
+      e.preventDefault();
+      if (!secondaryAuth || !db || state.busy) return;
+      const staffId = document.getElementById('new-staff-id').value.trim().toLowerCase().replace(/[^a-z0-9._-]/g, '');
+      const displayName = document.getElementById('new-staff-name').value.trim();
+      const password = document.getElementById('new-staff-pw').value;
+
+      if (staffId.length < 2) return showToast('error', 'Invalid Staff ID', 'Use at least 2 letters/numbers.');
+      if (!displayName) return showToast('error', 'Name Required', 'Enter staff display name.');
+      if (password.length < 4) return showToast('error', 'PIN Too Short', 'Minimum 4 digits/characters required.');
+
+      state.busy = true;
+      render();
+      try {
+        const email = toInternalEmail(staffId, 'staff');
+        const cred = await createUserWithEmailAndPassword(secondaryAuth, email, toInternalPin(password));
+        const nowIso = new Date().toISOString();
+        await setDoc(doc(db, 'staffUsers', cred.user.uid), {
+          uid: cred.user.uid,
+          staffId,
+          displayName,
+          role: 'staff',
+          active: true,
+          createdAt: nowIso
+        });
+        await signOut(secondaryAuth);
+        showToast('success', 'Staff Created', `${displayName} (${staffId}) can now sign in at Staff Booth.`);
+        await window.loadAdminStaff(true);
+      } catch (err) {
+        showToast('error', 'Create Staff Failed', err.message || 'Could not create staff login.');
+      } finally {
+        state.busy = false;
+        render();
+      }
+    };
+
+    window.toggleStaffActive = async (uid, currentActive) => {
+      try {
+        await updateDoc(doc(db, 'staffUsers', uid), {
+          active: !currentActive,
+          updatedAt: new Date().toISOString()
+        });
+        showToast('info', 'Staff Updated', `Account ${!currentActive ? 'enabled' : 'disabled'}.`);
+        await window.loadAdminStaff(true);
+      } catch (err) {
+        showToast('error', 'Update Failed', err.message);
+      }
+    };
+
+    window.deleteStaffRecord = (uid, staffId) => {
+      showConfirmModal({
+        title: 'Remove Staff Access?',
+        message: `Remove ${staffId} from active staff? They will immediately lose access to the Staff Booth.`,
+        confirmLabel: 'Remove Staff',
+        danger: true,
+        onConfirm: async () => {
+          await deleteDoc(doc(db, 'staffUsers', uid));
+          showToast('success', 'Staff Removed', `${staffId} has been removed.`);
+          await window.loadAdminStaff(true);
+        }
+      });
+    };
+
+    window.openEditCustomerModal = (memberId) => {
+      const cust = state.adminMembers.find(c => c.id === memberId) || state.adminLeaderboard.find(c => c.id === memberId);
+      if (!cust) return;
+      openModal(`
+        <form onsubmit="saveEditedCustomer(event, '${escapeHtml(cust.id)}')" class="space-y-4">
+          <div class="flex items-center justify-between">
+            <h3 class="text-lg font-black text-slate-900">Edit ${escapeHtml(cust.id)}</h3>
+            <button type="button" onclick="closeModal()" class="p-1.5 rounded-xl bg-slate-100 text-slate-500">${ICONS.x}</button>
+          </div>
+          <div>
+            <label class="text-xs font-bold text-slate-700 block mb-1">Full Name</label>
+            <input id="edit-cust-name" type="text" required value="${escapeHtml(cust.name)}" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm" />
+          </div>
+          <div>
+            <label class="text-xs font-bold text-slate-700 block mb-1">Mobile Number</label>
+            <input id="edit-cust-mobile" type="tel" required value="${escapeHtml(cust.mobile)}" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm" />
+          </div>
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label class="text-xs font-bold text-slate-700 block mb-1">Stamps (0-8)</label>
+              <input id="edit-cust-stamps" type="number" min="0" max="8" required value="${Number(cust.stamps || 0)}" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm" />
+            </div>
+            <div>
+              <label class="text-xs font-bold text-slate-700 block mb-1">Free Plays Ready</label>
+              <input id="edit-cust-banked" type="number" min="0" required value="${Number(cust.bankedFreePlays || 0)}" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm" />
+            </div>
+          </div>
+          <div>
+            <label class="text-xs font-bold text-slate-700 block mb-1">Update Photo (Optional)</label>
+            <input id="edit-cust-photo" type="file" accept="image/*" class="w-full text-xs text-slate-600" />
+          </div>
+          <div class="grid grid-cols-2 gap-2.5 pt-1">
+            <button type="button" onclick="closeModal()" class="py-3 rounded-2xl bg-slate-100 text-slate-700 font-bold text-sm">Cancel</button>
+            <button type="submit" class="py-3 rounded-2xl vr-gradient text-white font-extrabold text-sm">Save Changes</button>
+          </div>
+        </form>
+      `);
+    };
+
+    window.saveEditedCustomer = async (e, memberId) => {
+      e.preventDefault();
+      const name = document.getElementById('edit-cust-name').value.trim();
+      const mobile = document.getElementById('edit-cust-mobile').value.replace(/\D/g, '');
+      const stamps = Math.max(0, Math.min(8, parseInt(document.getElementById('edit-cust-stamps').value, 10) || 0));
+      const bankedFreePlays = Math.max(0, parseInt(document.getElementById('edit-cust-banked').value, 10) || 0);
+      const photoFile = document.getElementById('edit-cust-photo').files?.[0];
+      if (!name || mobile.length < 10) return showToast('error', 'Invalid Input', 'Enter valid name & 10-digit mobile.');
+
+      let newPhoto = null;
+      if (photoFile) newPhoto = await compressPhotoFile(photoFile);
+      closeModal();
+
+      try {
+        const custRef = doc(db, 'customers', memberId);
+        const snap = await getDoc(custRef);
+        if (!snap.exists()) return;
+        const prev = snap.data();
+        const nowIso = new Date().toISOString();
+        const admin = state.staffProfile;
+
+        const hist = {
+          id: 'ADJ-' + Date.now(),
+          type: 'ADMIN_ADJUST',
+          delta: `Stamps: ${stamps}/9, Free: ${bankedFreePlays}`,
+          stampsAfter: stamps,
+          staffId: admin.staffId,
+          staffName: admin.displayName,
+          time: nowIso,
+          note: 'Admin profile/stamp update'
+        };
+
+        await updateDoc(custRef, {
+          name,
+          nameLower: name.toLowerCase(),
+          mobile,
+          photo: newPhoto || prev.photo,
+          stamps,
+          bankedFreePlays,
+          freeReady: bankedFreePlays > 0,
+          recentHistory: [hist, ...(prev.recentHistory || [])].slice(0, 40),
+          updatedAt: nowIso
+        });
+        showToast('success', 'Customer Updated', `${name} (${memberId}) saved.`);
+        await window.loadAdminMembers(true);
+      } catch (err) {
+        showToast('error', 'Save Failed', err.message);
+      }
+    };
+
+    window.confirmDeleteCustomer = (memberId, memberName) => {
+      showConfirmModal({
+        title: `Delete ${memberName}?`,
+        message: `Permanently delete ${memberName} (${memberId})? This cannot be undone.`,
+        confirmLabel: 'Delete Permanently',
+        danger: true,
+        onConfirm: async () => {
+          await deleteDoc(doc(db, 'customers', memberId));
+          await setDoc(doc(db, 'stats', 'summary'), {
+            totalMembers: increment(-1),
+            totalPaidPlays: increment(0),
+            totalFreeRedeemed: increment(0),
+            totalReferralBonuses: increment(0),
+            updatedAt: new Date().toISOString()
+          }, { merge: true });
+          showToast('success', 'Deleted', `${memberName} removed.`);
+          await window.loadAdminMembers(true);
+          state.adminOverviewLoaded = false;
+        }
+      });
+    };
+
+    window.viewCustomerDetailAdmin = async (memberId) => {
+      const snap = await getDoc(doc(db, 'customers', memberId));
+      if (!snap.exists()) return;
+      const c = snap.data();
+      const refs = c.referralsList || [];
+      const hist = c.recentHistory || [];
+      openModal(`
+        <div class="space-y-4">
+          <div class="flex items-center justify-between">
+            <div class="flex items-center gap-3">
+              <img src="${c.photo}" class="w-12 h-12 rounded-2xl object-cover border border-slate-200" />
+              <div>
+                <h3 class="text-base font-black text-slate-900">${escapeHtml(c.name)}</h3>
+                <p class="text-xs font-mono text-indigo-600">${escapeHtml(c.id)} • ${escapeHtml(c.mobile)}</p>
+              </div>
+            </div>
+            <button onclick="closeModal()" class="p-1.5 rounded-xl bg-slate-100 text-slate-500">${ICONS.x}</button>
+          </div>
+          <div class="grid grid-cols-3 gap-2 text-center">
+            <div class="bg-slate-50 p-2.5 rounded-xl border border-slate-200"><p class="text-[10px] text-slate-500 font-bold">STAMPS</p><p class="text-base font-black">${c.stamps}/9</p></div>
+            <div class="bg-amber-50 p-2.5 rounded-xl border border-amber-200"><p class="text-[10px] text-amber-700 font-bold">FREE READY</p><p class="text-base font-black text-amber-700">${c.bankedFreePlays || 0}</p></div>
+            <div class="bg-emerald-50 p-2.5 rounded-xl border border-emerald-200"><p class="text-[10px] text-emerald-700 font-bold">REFERRALS</p><p class="text-base font-black text-emerald-700">${c.qualifiedReferrals || 0}</p></div>
+          </div>
+          <div>
+            <h4 class="text-xs font-extrabold uppercase text-slate-500 mb-2">Recent Activity (${hist.length})</h4>
+            <div class="space-y-1.5 max-h-44 overflow-y-auto">
+              ${hist.length === 0 ? '<p class="text-xs text-slate-400">No plays yet.</p>' : hist.map(h => `
+                <div class="flex justify-between items-center text-xs bg-slate-50 p-2.5 rounded-xl border border-slate-200">
+                  <div>
+                    <span class="font-bold text-slate-900">${escapeHtml(h.type)}</span>
+                    <span class="text-slate-400 ml-1.5">${escapeHtml(formatShortTime(h.time))}</span>
+                  </div>
+                  <span class="font-bold text-indigo-600">${escapeHtml(h.delta)}</span>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+          <div>
+            <h4 class="text-xs font-extrabold uppercase text-slate-500 mb-2">Referrals (${refs.length})</h4>
+            <div class="space-y-1.5 max-h-36 overflow-y-auto">
+              ${refs.length === 0 ? '<p class="text-xs text-slate-400">No referrals yet.</p>' : refs.map(r => `
+                <div class="flex justify-between items-center text-xs bg-slate-50 p-2.5 rounded-xl border border-slate-200">
+                  <span class="font-bold text-slate-800">${escapeHtml(r.refereeName)} (${escapeHtml(r.refereeId)})</span>
+                  <span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold ${r.status === 'QUALIFIED' ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'}">${escapeHtml(r.status)}</span>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        </div>
+      `);
+    };
+
+    window.saveAdminSettings = async (e) => {
+      e.preventDefault();
+      const price = Math.max(0, Number(document.getElementById('setting-price').value) || 0);
+      try {
+        await updateDoc(doc(db, 'config', 'setup'), {
+          adminInitialized: true,
+          defaultPlayPrice: price,
+          updatedAt: new Date().toISOString()
+        });
+        state.defaultPlayPrice = price;
+        showToast('success', 'Settings Saved', `Standard play price set to ${price > 0 ? price : 'Not tracked'}.`);
+        render();
+      } catch (err) {
+        showToast('error', 'Save Failed', err.message);
+      }
+    };
+
+    function downloadFile(filename, content, mimeType) {
+      const blob = new Blob([content], { type: mimeType });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    }
+
+    window.exportDataBackup = async (format) => {
+      if (!db) return;
+      showToast('info', 'Preparing Export', 'Downloading records...');
+      try {
+        const custSnaps = await getDocs(collection(db, 'customers'));
+        const customers = custSnaps.docs.map(d => d.data());
+
+        if (format === 'CSV') {
+          const headers = ['ID', 'Name', 'Mobile', 'Stamps', 'FreePlaysReady', 'PaidPlays', 'FreeRedeemed', 'QualifiedReferrals', 'ReferredBy', 'Joined'];
+          const csvRows = [headers.join(',')];
+          customers.forEach(c => {
+            csvRows.push([
+              c.id,
+              `"${String(c.name || '').replace(/"/g, '""')}"`,
+              c.mobile,
+              c.stamps || 0,
+              c.bankedFreePlays || 0,
+              c.paidPlays || 0,
+              c.freeRedeemed || 0,
+              c.qualifiedReferrals || 0,
+              c.referredBy || '',
+              c.joined || ''
+            ].join(','));
+          });
+          downloadFile(`pdvr-members-${getDayKey()}.csv`, csvRows.join('\n'), 'text/csv;charset=utf-8;');
+        } else {
+          const txnSnaps = await getDocs(collection(db, 'transactions'));
+          const transactions = txnSnaps.docs.map(d => d.data());
+          const payload = {
+            exportedAt: new Date().toISOString(),
+            customers,
+            transactions
+          };
+          downloadFile(`pdvr-backup-${getDayKey()}.json`, JSON.stringify(payload, null, 2), 'application/json');
+        }
+        showToast('success', 'Export Complete', `${customers.length} member(s) exported.`);
+      } catch (err) {
+        showToast('error', 'Export Failed', err.message);
+      }
+    };
+
+    window.handleImportJSON = (input) => {
+      const file = input.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          const parsed = JSON.parse(reader.result);
+          const list = Array.isArray(parsed.customers) ? parsed.customers : [];
+          if (list.length === 0) return showToast('error', 'Invalid Backup', 'No customers array found in JSON.');
+          showConfirmModal({
+            title: 'Import Backup Data?',
+            message: `This will restore/overwrite ${list.length} customer records in Firebase. Continue?`,
+            confirmLabel: 'Import Now',
+            danger: true,
+            onConfirm: async () => {
+              let maxNum = 1000;
+              for (const c of list) {
+                if (!c.id) continue;
+                const num = parseInt(String(c.id).replace('PDVR-', ''), 10);
+                if (!isNaN(num) && num > maxNum) maxNum = num;
+                await setDoc(doc(db, 'customers', c.id), {
+                  ...c,
+                  nameLower: String(c.name || '').toLowerCase(),
+                  bankedFreePlays: c.bankedFreePlays ?? (c.freeReady ? 1 : 0),
+                  qualifiedReferrals: c.qualifiedReferrals ?? 0,
+                  referralsList: c.referralsList ?? [],
+                  recentHistory: c.recentHistory ?? [],
+                  unreadPopups: c.unreadPopups ?? [],
+                  referredByRewarded: Boolean(c.referredByRewarded),
+                  updatedAt: new Date().toISOString()
+                });
+              }
+              await setDoc(doc(db, 'counters', 'main'), { nextMemberNumber: maxNum + 1 });
+              state.adminMembersLoaded = false;
+              state.adminOverviewLoaded = false;
+              showToast('success', 'Import Complete', `${list.length} members restored.`);
+              await window.loadAdminMembers(true);
+            }
+          });
+        } catch {
+          showToast('error', 'Invalid JSON', 'Selected file is not valid JSON.');
+        }
+      };
+      reader.readAsText(file);
+    };
+
+    // =========================================================================
+    // 13. SHARE & COPY HELPERS
+    // =========================================================================
+    window.copyText = (text, label) => {
+      if (navigator.clipboard?.writeText) {
+        navigator.clipboard.writeText(text).then(() => showToast('success', `${label} Copied`, text)).catch(() => fallbackCopy(text, label));
+      } else {
+        fallbackCopy(text, label);
+      }
+    };
+
+    function fallbackCopy(text, label) {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+      showToast('success', `${label} Copied`, text);
+    }
+
+    window.shareWhatsApp = (memberId) => {
+      const inviteUrl = getPortalUrl(`ref=${memberId}`);
+      const msg = `Hey! Play VR games at PDVR Gaming and collect stamps for a FREE 10th play! Register with my link (${memberId}): ${inviteUrl}`;
+      window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank', 'noopener');
+    };
+
+    window.nativeShareInvite = async (memberId) => {
+      const inviteUrl = getPortalUrl(`ref=${memberId}`);
+      if (navigator.share) {
+        try {
+          await navigator.share({
+            title: 'PDVR Gaming VIP Invite',
+            text: `Join PDVR Gaming with my Member ID ${memberId}!`,
+            url: inviteUrl
+          });
+          return;
+        } catch {}
+      }
+      window.copyText(inviteUrl, 'Referral Invite Link');
+    };
+
+    // =========================================================================
+    // 14. RENDER COMPONENTS
+    // =========================================================================
+    function renderFirebaseNotConfigured() {
+      return `
+        <div class="max-w-sm mx-auto app-card rounded-3xl p-6 text-center space-y-2 mt-10">
+          <h2 class="text-base font-black text-slate-900">Service Unavailable</h2>
+          <p class="text-xs text-slate-500">App configuration is missing. Please contact the administrator.</p>
+        </div>
+      `;
+    }
+
+    function renderAuthErrorBanner() {
+      if (!state.authError) return '';
+      return `
+        <div class="max-w-md mx-auto mb-4 bg-rose-50 border border-rose-300 text-rose-900 rounded-2xl p-4 text-xs leading-relaxed">
+          <p class="font-extrabold">Connection Blocked (Firebase 403)</p>
+          <p class="mt-1">${escapeHtml(state.authError)}</p>
+        </div>
+      `;
+    }
+
+    function renderMinimalLogin(roleLabel, expectedRole) {
+      const isSetup = expectedRole === 'admin' && state.adminInitialized === false;
+      if (isSetup) {
+        return `
+          ${renderAuthErrorBanner()}
+          <form onsubmit="handleFirstTimeAdminSetup(event)" class="max-w-sm mx-auto mt-6 app-card rounded-3xl p-6 space-y-4">
+            <div class="text-center space-y-1">
+              <div class="w-12 h-12 rounded-2xl vr-gradient text-white flex items-center justify-center mx-auto">${ICONS.shield}</div>
+              <h2 class="text-lg font-black text-slate-900 pt-1">Owner First-Time Setup</h2>
+              <p class="text-xs text-slate-500">Create your private Admin login. This screen disappears once saved.</p>
+            </div>
+            <div>
+              <label class="text-xs font-bold text-slate-700 block mb-1">Admin User ID</label>
+              <input id="setup-username" type="text" required autocomplete="username" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-4 py-3 text-sm" />
+            </div>
+            <div>
+              <label class="text-xs font-bold text-slate-700 block mb-1">Display Name</label>
+              <input id="setup-name" type="text" required placeholder="Owner" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-4 py-3 text-sm" />
+            </div>
+            <div>
+              <label class="text-xs font-bold text-slate-700 block mb-1">PIN / Password (min 4 characters)</label>
+              <input id="setup-password" type="password" required minlength="4" autocomplete="new-password" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-4 py-3 text-sm" />
+            </div>
+            <button type="submit" ${state.busy ? 'disabled' : ''} class="w-full py-3.5 rounded-2xl vr-gradient text-white font-black text-sm shadow-md">
+              ${state.busy ? 'Creating...' : 'Create Owner Account'}
+            </button>
+            <button type="button" onclick="switchPortal('CUSTOMER')" class="w-full text-xs font-bold text-slate-400 hover:text-slate-600 pt-1">
+              Back to Member Pass
+            </button>
+          </form>
+        `;
+      }
+
+      return `
+        ${renderAuthErrorBanner()}
+        <form onsubmit="handlePortalLogin(event, '${expectedRole}')" class="max-w-sm mx-auto mt-8 app-card rounded-3xl p-6 space-y-4">
+          <div class="text-center space-y-1">
+            <div class="w-12 h-12 rounded-2xl bg-slate-900 text-white flex items-center justify-center mx-auto">${ICONS.shield}</div>
+            <h2 class="text-lg font-black text-slate-900 pt-1">${escapeHtml(roleLabel)}</h2>
+          </div>
+          <div>
+            <label class="text-xs font-bold text-slate-700 block mb-1">${expectedRole === 'admin' ? 'Admin User ID' : 'Staff User ID'}</label>
+            <input id="login-id" type="text" required autocomplete="username"
+              class="w-full bg-slate-50 border border-slate-300 rounded-xl px-4 py-3 text-sm text-slate-900 focus:outline-none focus:border-indigo-500 focus:bg-white" />
+          </div>
+          <div>
+            <label class="text-xs font-bold text-slate-700 block mb-1">PIN / Password</label>
+            <input id="login-pw" type="password" required autocomplete="current-password"
+              class="w-full bg-slate-50 border border-slate-300 rounded-xl px-4 py-3 text-sm text-slate-900 focus:outline-none focus:border-indigo-500 focus:bg-white" />
+          </div>
+          <button type="submit" ${state.busy ? 'disabled' : ''} class="w-full py-3.5 rounded-2xl vr-gradient text-white font-black text-sm shadow-md">
+            ${state.busy ? 'Signing In...' : 'Sign In'}
+          </button>
+          <button type="button" onclick="switchPortal('CUSTOMER')" class="w-full text-xs font-bold text-slate-400 hover:text-slate-600 pt-1">
+            Back to Member Pass
+          </button>
+        </form>
+      `;
+    }
+
+    function renderLoyaltyCard(cust) {
+      const banked = cust.bankedFreePlays || 0;
+      const stamps = cust.stamps || 0;
+      const showAllNine = banked > 0 && stamps === 0;
+      const directPassUrl = getPortalUrl(`member=${cust.id}`);
+
+      let boxesHTML = '';
+      for (let i = 1; i <= 9; i++) {
+        const filled = showAllNine || i <= stamps;
+        boxesHTML += `
+          <div class="aspect-square rounded-xl flex items-center justify-center font-black text-sm border transition ${
+            filled ? 'vr-gradient border-indigo-400 text-white shadow-sm' : 'bg-slate-50 border-slate-200 text-slate-400'
+          }">
+            ${filled ? ICONS.bolt : i}
+          </div>`;
+      }
+      boxesHTML += `
+        <div class="aspect-square rounded-xl flex flex-col items-center justify-center font-black text-[10px] border-2 ${
+          banked > 0
+            ? 'bg-amber-400 border-amber-500 text-slate-950'
+            : 'bg-amber-50 border-dashed border-amber-300 text-amber-700'
+        }">
+          ${ICONS.gift}<span class="mt-0.5">FREE</span>
+        </div>`;
+
+      renderRealQR(`qr-pass-${cust.id}`, directPassUrl, 96);
+
+      return `
+        <div class="max-w-md mx-auto space-y-4">
+          <div class="app-card rounded-3xl overflow-hidden">
+            <div class="vr-gradient px-5 py-4 text-white flex items-center justify-between">
+              <div class="min-w-0">
+                <p class="text-[10px] font-extrabold uppercase tracking-widest text-indigo-100">PDVR Gaming VIP Pass</p>
+                <h2 class="text-lg font-black truncate mt-0.5">${escapeHtml(cust.name)}</h2>
+              </div>
+              <span class="px-3 py-1 rounded-full bg-white/20 backdrop-blur-sm font-mono text-xs font-extrabold flex-shrink-0">
+                ${escapeHtml(cust.id)}
+              </span>
+            </div>
+
+            <div class="p-5 space-y-4">
+              <div class="flex items-center justify-between gap-3">
+                <div class="flex items-center gap-3 min-w-0">
+                  <img src="${cust.photo}" alt="${escapeHtml(cust.name)}" class="w-20 h-20 rounded-2xl object-cover border-2 border-indigo-100 bg-slate-100 flex-shrink-0" />
+                  <div class="min-w-0">
+                    <p class="text-[10px] font-bold text-slate-400 uppercase">Mobile</p>
+                    <p class="text-sm font-mono font-bold text-slate-800">${escapeHtml(maskMobile(cust.mobile))}</p>
+                    <span class="inline-flex items-center gap-1 mt-1.5 px-2.5 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold">
+                      ${ICONS.check} Verified
+                    </span>
+                  </div>
+                </div>
+                <div class="bg-white p-2 rounded-2xl border border-slate-200 shadow-sm text-center flex-shrink-0">
+                  <div id="qr-pass-${escapeHtml(cust.id)}" class="flex items-center justify-center"></div>
+                  <p class="text-[9px] font-mono font-bold text-slate-500 mt-1">${escapeHtml(cust.id)}</p>
+                </div>
+              </div>
+
+              ${banked > 0 ? `
+                <div class="bg-amber-50 border border-amber-300 rounded-2xl p-3.5 flex items-center justify-between">
+                  <div class="flex items-center gap-2.5 text-amber-900">
+                    ${ICONS.gift}
+                    <div>
+                      <p class="text-xs font-black">${banked} Free VR Play${banked > 1 ? 's' : ''} Available</p>
+                      <p class="text-[11px] text-amber-700">Show pass to staff to redeem</p>
+                    </div>
+                  </div>
+                  <span class="px-2.5 py-1 rounded-full bg-amber-400 text-slate-950 text-[11px] font-black">READY</span>
+                </div>
+              ` : ''}
+
+              <div class="bg-slate-50 border border-slate-200 rounded-2xl p-4">
+                <div class="flex justify-between items-center mb-3">
+                  <span class="text-xs font-extrabold text-slate-700">Stamps: ${showAllNine ? '9 / 9' : `${stamps} / 9`}</span>
+                  <span class="text-xs font-extrabold ${banked > 0 ? 'text-amber-600' : 'text-indigo-600'}">
+                    ${showAllNine ? 'Free Play Unlocked' : `${9 - stamps} left for Free Play`}
+                  </span>
+                </div>
+                <div class="grid grid-cols-5 gap-2">${boxesHTML}</div>
+              </div>
+
+              <div class="grid grid-cols-2 gap-2.5">
+                <button onclick="shareWhatsApp('${escapeHtml(escapeJsArg(cust.id))}')"
+                  class="py-3 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold flex items-center justify-center gap-1.5 shadow-sm">
+                  ${ICONS.share}<span>WhatsApp Invite</span>
+                </button>
+                <button onclick="nativeShareInvite('${escapeHtml(escapeJsArg(cust.id))}')"
+                  class="py-3 rounded-2xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-xs font-extrabold flex items-center justify-center gap-1.5">
+                  ${ICONS.copy}<span>Share Link</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div class="text-center">
+            <button onclick="switchCustomerPass()" class="text-xs font-bold text-slate-500 hover:text-indigo-600 underline">
+              Switch / Find Another Loyalty Card
+            </button>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderRegistrationForm(isSelfRegister) {
+      return `
+        <form onsubmit="submitRegistration(event, ${isSelfRegister})" class="max-w-md mx-auto app-card rounded-3xl p-5 space-y-4">
+          <div>
+            <h2 class="text-lg font-black text-slate-900">${isSelfRegister ? 'Create Your PDVR Pass' : 'Register New Player'}</h2>
+            <p class="text-xs text-slate-500 mt-0.5">Collect 9 paid VR plays and get your 10th VR play FREE.</p>
+          </div>
+
+          <div class="flex items-center gap-4 bg-slate-50 p-3.5 rounded-2xl border border-slate-200">
+            <div id="reg-preview-box" class="w-20 h-20 rounded-2xl bg-white border-2 border-dashed border-indigo-300 flex items-center justify-center overflow-hidden flex-shrink-0">
+              ${state.regPhoto ? `<img src="${state.regPhoto}" class="w-full h-full object-cover" />` : `<span class="text-xs font-bold text-slate-400">Selfie</span>`}
+            </div>
+            <div class="space-y-2">
+              <div class="flex flex-wrap gap-2">
+                <label class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl vr-gradient text-xs font-bold text-white cursor-pointer shadow-sm">
+                  ${ICONS.camera}<span>Take Selfie</span>
+                  <input type="file" accept="image/*" capture="user" onchange="handlePhotoSelect(this)" class="hidden" />
+                </label>
+                <button type="button" onclick="generateAvatarForForm()" class="px-3 py-2 rounded-xl bg-white border border-slate-300 text-slate-700 text-xs font-bold">
+                  Initials Avatar
+                </button>
+              </div>
+              <p class="text-[11px] text-slate-500">Compressed automatically for staff photo verification.</p>
+            </div>
+          </div>
+
+          <div>
+            <label class="text-xs font-bold text-slate-700 block mb-1">Full Name *</label>
+            <input id="reg-name" type="text" required placeholder="Enter full name"
+              class="w-full bg-slate-50 border border-slate-300 rounded-xl px-4 py-3 text-sm focus:outline-none focus:border-indigo-500 focus:bg-white" />
+          </div>
+
+          <div>
+            <label class="text-xs font-bold text-slate-700 block mb-1">Mobile Number *</label>
+            <input id="reg-mobile" type="tel" required placeholder="10-digit mobile number"
+              class="w-full bg-slate-50 border border-slate-300 rounded-xl px-4 py-3 text-sm focus:outline-none focus:border-indigo-500 focus:bg-white" />
+          </div>
+
+          <div>
+            <label class="text-xs font-bold text-indigo-700 block mb-1">Friend's Member ID (Optional)</label>
+            <input id="reg-ref" type="text" value="${escapeHtml(state.regRefCode || 'PDVR-')}" oninput="formatLoyaltyInput(this)" placeholder="PDVR-1001"
+              class="w-full bg-slate-50 border border-slate-300 rounded-xl px-4 py-3 text-sm font-mono font-bold focus:outline-none focus:border-indigo-500 focus:bg-white" />
+            <p class="text-[11px] text-slate-500 mt-1">Your friend gets 1 free stamp after your first paid VR play.</p>
+          </div>
+
+          <button type="submit" ${state.busy ? 'disabled' : ''} class="w-full py-3.5 rounded-2xl vr-gradient text-white font-black text-sm shadow-md">
+            ${state.busy ? 'Creating Pass...' : 'Create Digital Pass'}
+          </button>
+        </form>
+      `;
+    }
+
+    function renderCustomerPortal(root, nav, badge, subtitle) {
+      badge.textContent = 'Member Pass';
+      badge.className = 'px-2.5 py-1 rounded-full text-[11px] font-extrabold bg-indigo-50 text-indigo-700 border border-indigo-200';
+      subtitle.textContent = 'Digital Loyalty Card & Referrals';
+
+      const cust = state.activeCustomer;
+      nav.classList.remove('hidden');
+      nav.innerHTML = `
+        <div class="max-w-md mx-auto grid grid-cols-4 gap-1 px-2 pt-1.5">
+          ${[
+            ['CARD', 'My Card', ICONS.card],
+            ['HISTORY', 'History', ICONS.history],
+            ['REFERRALS', 'Referrals', ICONS.users],
+            ['REGISTER', 'New Pass', ICONS.userPlus]
+          ].map(([tab, label, icon]) => `
+            <button onclick="state.customerTab='${tab}'; render();"
+              class="flex flex-col items-center py-1.5 rounded-xl text-[11px] font-bold transition ${
+                state.customerTab === tab ? 'text-indigo-600 bg-indigo-50' : 'text-slate-500'
+              }">
+              ${icon}<span class="mt-0.5">${label}</span>
+            </button>
+          `).join('')}
+        </div>
+      `;
+
+      if (state.customerTab === 'REGISTER') {
+        root.innerHTML = `
+          ${renderAuthErrorBanner()}
+          ${renderRegistrationForm(true)}
+          <div class="text-center mt-8 pb-4 text-[11px] font-semibold text-slate-400 space-x-3">
+            <button onclick="switchPortal('STAFF')" class="hover:text-slate-600">Staff Login</button>
+            <span>•</span>
+            <button onclick="switchPortal('ADMIN')" class="hover:text-slate-600">Admin Login</button>
+          </div>
+        `;
+        return;
+      }
+
+      if (!cust) {
+        root.innerHTML = `
+          ${renderAuthErrorBanner()}
+          <form onsubmit="customerLookupPass(event)" class="max-w-md mx-auto app-card rounded-3xl p-6 space-y-4 mt-4">
+            <h2 class="text-lg font-black text-slate-900">Open Your Loyalty Card</h2>
+            <p class="text-xs text-slate-500">Enter your Member ID (e.g. PDVR-1001) or your 10-digit mobile number.</p>
+            <input id="lookup-pass-input" type="text" required value="PDVR-" oninput="formatLoyaltyInput(this)"
+              class="w-full bg-slate-50 border border-slate-300 rounded-xl px-4 py-3 text-sm font-mono font-bold focus:outline-none focus:border-indigo-500 focus:bg-white" />
+            <button type="submit" ${state.busy ? 'disabled' : ''} class="w-full py-3.5 rounded-2xl vr-gradient text-white font-black text-sm shadow-md">
+              ${state.busy ? 'Searching...' : 'View My Card'}
+            </button>
+          </form>
+          <div class="text-center mt-8 pb-4 text-[11px] font-semibold text-slate-400 space-x-3">
+            <button onclick="switchPortal('STAFF')" class="hover:text-slate-600">Staff Login</button>
+            <span>•</span>
+            <button onclick="switchPortal('ADMIN')" class="hover:text-slate-600">Admin Login</button>
+          </div>
+        `;
+        return;
+      }
+
+      if (state.customerTab === 'CARD') {
+        root.innerHTML = renderLoyaltyCard(cust);
+      } else if (state.customerTab === 'HISTORY') {
+        const hist = cust.recentHistory || [];
+        root.innerHTML = `
+          <div class="max-w-md mx-auto app-card rounded-3xl p-5 space-y-4">
+            <div class="flex items-center justify-between">
+              <h2 class="text-base font-black text-slate-900">Gaming & Stamp History</h2>
+              <span class="text-xs font-bold text-indigo-600">${cust.paidPlays || 0} Paid Plays</span>
+            </div>
+            <div class="grid grid-cols-2 gap-2.5 text-center">
+              <div class="bg-slate-50 p-3 rounded-2xl border border-slate-200">
+                <p class="text-[10px] font-bold text-slate-500 uppercase">Paid Plays</p>
+                <p class="text-xl font-black text-slate-900 mt-0.5">${cust.paidPlays || 0}</p>
+              </div>
+              <div class="bg-amber-50 p-3 rounded-2xl border border-amber-200">
+                <p class="text-[10px] font-bold text-amber-700 uppercase">Free Redeemed</p>
+                <p class="text-xl font-black text-amber-700 mt-0.5">${cust.freeRedeemed || 0}</p>
+              </div>
+            </div>
+            ${hist.length === 0 ? `<p class="text-xs text-slate-500 text-center py-6">No plays recorded yet.</p>` : `
+              <div class="space-y-2">
+                ${hist.map(h => `
+                  <div class="flex items-center justify-between bg-slate-50 border border-slate-200 rounded-2xl p-3">
+                    <div>
+                      <p class="text-xs font-extrabold text-slate-900">${escapeHtml(h.type.replace('_', ' '))}</p>
+                      <p class="text-[11px] text-slate-500">${escapeHtml(formatShortTime(h.time))}${h.note ? ' • ' + escapeHtml(h.note) : ''}</p>
+                    </div>
+                    <span class="text-xs font-extrabold text-indigo-600">${escapeHtml(h.delta)}</span>
+                  </div>
+                `).join('')}
+              </div>
+            `}
+          </div>
+        `;
+      } else if (state.customerTab === 'REFERRALS') {
+        const refs = cust.referralsList || [];
+        const qualifiedCount = refs.filter(r => r.status === 'QUALIFIED').length;
+        const inviteUrl = getPortalUrl(`ref=${cust.id}`);
+
+        root.innerHTML = `
+          <div class="max-w-md mx-auto space-y-4">
+            <div class="app-card rounded-3xl p-5 space-y-3">
+              <div class="flex items-center justify-between">
+                <h2 class="text-base font-black text-slate-900">Invite & Earn Free Stamps</h2>
+                <span class="px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs font-extrabold">
+                  ${qualifiedCount} Earned
+                </span>
+              </div>
+              <p class="text-xs text-slate-600 leading-relaxed">
+                Share your referral link or Member ID (<strong>${escapeHtml(cust.id)}</strong>). When a friend registers and completes their <strong>first paid VR play</strong>, you receive <strong>+1 free stamp</strong>.
+              </p>
+              <div class="grid grid-cols-2 gap-2.5 pt-1">
+                <button onclick="shareWhatsApp('${escapeHtml(escapeJsArg(cust.id))}')"
+                  class="py-3 rounded-2xl bg-emerald-600 text-white text-xs font-extrabold flex items-center justify-center gap-1.5">
+                  ${ICONS.share}<span>WhatsApp</span>
+                </button>
+                <button onclick="copyText('${escapeHtml(escapeJsArg(inviteUrl))}', 'Referral Link')"
+                  class="py-3 rounded-2xl bg-indigo-50 text-indigo-700 border border-indigo-200 text-xs font-extrabold flex items-center justify-center gap-1.5">
+                  ${ICONS.copy}<span>Copy Link</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="app-card rounded-3xl p-5 space-y-3">
+              <h3 class="text-sm font-black text-slate-900">Referral Status (${refs.length})</h3>
+              ${refs.length === 0 ? `<p class="text-xs text-slate-500 text-center py-4">No referrals yet. Share your link above.</p>` : `
+                <div class="space-y-2">
+                  ${refs.map(r => `
+                    <div class="flex items-center justify-between bg-slate-50 border border-slate-200 rounded-2xl p-3">
+                      <div>
+                        <p class="text-xs font-extrabold text-slate-900">${escapeHtml(r.refereeName)}</p>
+                        <p class="text-[11px] text-slate-500 font-mono">${escapeHtml(r.refereeId)}</p>
+                      </div>
+                      <span class="px-2.5 py-1 rounded-full text-[10px] font-extrabold ${
+                        r.status === 'QUALIFIED' ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'
+                      }">
+                        ${escapeHtml(r.status)}
+                      </span>
+                    </div>
+                  `).join('')}
+                </div>
+              `}
+            </div>
+          </div>
+        `;
+      }
+    }
+
+    function renderStaffPortal(root, nav, badge, subtitle) {
+      badge.textContent = 'Staff Booth';
+      badge.className = 'px-2.5 py-1 rounded-full text-[11px] font-extrabold bg-emerald-50 text-emerald-700 border border-emerald-200';
+
+      if (!state.staffProfile) {
+        subtitle.textContent = 'Staff Authentication Required';
+        nav.classList.add('hidden');
+        root.innerHTML = renderMinimalLogin('Staff Booth Sign In', 'staff');
+        return;
+      }
+
+      subtitle.textContent = `${state.staffProfile.displayName} (${state.staffProfile.staffId})`;
+      nav.classList.remove('hidden');
+      nav.innerHTML = `
+        <div class="max-w-md mx-auto grid grid-cols-4 gap-1 px-2 pt-1.5">
+          ${[
+            ['SCAN', 'Scan', ICONS.qr],
+            ['REGISTER', 'Register', ICONS.userPlus],
+            ['SHIFT', 'My Shift', ICONS.history]
+          ].map(([tab, label, icon]) => `
+            <button onclick="switchStaffTab('${tab}')"
+              class="flex flex-col items-center py-1.5 rounded-xl text-[11px] font-bold transition ${
+                state.staffTab === tab ? 'text-indigo-600 bg-indigo-50' : 'text-slate-500'
+              }">
+              ${icon}<span class="mt-0.5">${label}</span>
+            </button>
+          `).join('')}
+          <button onclick="handleSignOut()" class="flex flex-col items-center py-1.5 rounded-xl text-[11px] font-bold text-rose-600">
+            ${ICONS.logout}<span class="mt-0.5">Sign Out</span>
+          </button>
+        </div>
+      `;
+
+      if (state.staffTab === 'REGISTER') {
+        root.innerHTML = renderRegistrationForm(false);
+        return;
+      }
+
+      if (state.staffTab === 'SHIFT') {
+        if (!state.shiftLoaded) loadStaffShiftTxns();
+        root.innerHTML = `
+          <div class="max-w-lg mx-auto app-card rounded-3xl p-5 space-y-4">
+            <div class="flex items-center justify-between">
+              <h2 class="text-base font-black text-slate-900">My Shift Activity</h2>
+              <button onclick="loadStaffShiftTxns(true)" class="text-xs font-bold text-indigo-600">Refresh</button>
+            </div>
+            ${state.shiftTxns.length === 0 ? `<p class="text-xs text-slate-500 text-center py-6">No transactions recorded in recent shift.</p>` : `
+              <div class="space-y-2">
+                ${state.shiftTxns.map(t => `
+                  <div class="flex items-center justify-between gap-2 bg-slate-50 border border-slate-200 rounded-2xl p-3 ${t.undone ? 'opacity-60' : ''}">
+                    <div class="min-w-0">
+                      <p class="text-xs font-extrabold text-slate-900 truncate">
+                        ${escapeHtml(t.customerName)} <span class="font-mono text-indigo-600">(${escapeHtml(t.customerId)})</span>
+                      </p>
+                      <p class="text-[11px] text-slate-500">
+                        ${escapeHtml(t.type)} • ${escapeHtml(t.delta)} • ${escapeHtml(formatShortTime(t.time))}
+                        ${t.undone ? ' • UNDONE' : ''}
+                      </p>
+                    </div>
+                    ${!t.undone && (t.type === 'PAID_PLAY' || t.type === 'FREE_REDEEMED') ? `
+                      <button onclick="promptUndoTransaction('${escapeHtml(t.id)}')"
+                        class="px-2.5 py-1.5 rounded-xl bg-white border border-rose-200 text-rose-600 text-[11px] font-extrabold flex items-center gap-1 flex-shrink-0">
+                        ${ICONS.undo}<span>Undo</span>
+                      </button>
+                    ` : ''}
+                  </div>
+                `).join('')}
+              </div>
+            `}
+          </div>
+        `;
+        return;
+      }
+
+      // Staff SCAN Tab
+      const c = state.scannedCustomer;
+      const isVerified = Boolean(state.verifiedToken);
+
+      root.innerHTML = `
+        <div class="max-w-lg mx-auto space-y-4">
+          <div class="app-card rounded-3xl p-5 space-y-3">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-extrabold uppercase text-slate-500">1. Scan QR or Find Member</span>
+              <button onclick="toggleCameraQRScanner()"
+                class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-extrabold ${
+                  state.qrScannerRunning ? 'bg-rose-600 text-white' : 'bg-indigo-50 text-indigo-700 border border-indigo-200'
+                }">
+                ${ICONS.camera}<span>${state.qrScannerRunning ? 'Stop Camera' : 'Scan QR'}</span>
+              </button>
+            </div>
+
+            ${state.qrScannerRunning ? `
+              <div class="rounded-2xl overflow-hidden border-2 border-indigo-500 bg-black">
+                <div id="qr-reader" class="w-full"></div>
+              </div>
+            ` : ''}
+
+            <div class="flex gap-2">
+              <input id="staff-search-input" type="text" value="${escapeHtml(c ? c.id : 'PDVR-')}"
+                oninput="formatLoyaltyInput(this)"
+                onkeydown="if(event.key==='Enter') lookupCustomerForStaff()"
+                placeholder="Member ID or Mobile"
+                class="flex-1 bg-slate-50 border border-slate-300 rounded-xl px-4 py-3 text-sm font-mono font-bold focus:outline-none focus:border-indigo-500 focus:bg-white" />
+              <button onclick="lookupCustomerForStaff()" ${state.busy ? 'disabled' : ''}
+                class="px-5 py-3 rounded-xl bg-slate-900 text-white font-black text-sm">
+                Find
+              </button>
+            </div>
+          </div>
+
+          ${c ? `
+            <div class="app-card rounded-3xl p-5 space-y-4 animate-pop">
+              <div class="flex items-center gap-4 border-b border-slate-200 pb-4">
+                <img src="${c.photo}" alt="${escapeHtml(c.name)}" class="w-24 h-24 rounded-2xl object-cover border-2 border-indigo-200 bg-slate-100 flex-shrink-0" />
+                <div class="min-w-0 space-y-1">
+                  <span class="px-2.5 py-0.5 rounded-full bg-indigo-50 border border-indigo-200 font-mono text-xs font-extrabold text-indigo-700">${escapeHtml(c.id)}</span>
+                  <h3 class="text-lg font-black text-slate-900 truncate">${escapeHtml(c.name)}</h3>
+                  <p class="text-xs font-mono text-slate-500">${escapeHtml(maskMobile(c.mobile))}</p>
+                  <p class="text-xs font-extrabold ${(c.bankedFreePlays || 0) > 0 ? 'text-amber-600' : 'text-indigo-600'}">
+                    Stamps: ${c.stamps || 0}/9 ${(c.bankedFreePlays || 0) > 0 ? `• ${c.bankedFreePlays} Free Play(s) Ready` : ''}
+                  </p>
+                </div>
+              </div>
+
+              <div>
+                <p class="text-xs font-extrabold text-slate-500 uppercase mb-2">2. Verify Player Photo</p>
+                <div class="grid grid-cols-2 gap-2.5">
+                  <button onclick="verifyCustomerPhoto()"
+                    class="py-3 rounded-2xl font-extrabold text-sm border flex items-center justify-center gap-1.5 ${
+                      isVerified ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                    }">
+                    ${ICONS.check}<span>Verify</span>
+                  </button>
+                  <button onclick="rejectCustomerPhoto()"
+                    class="py-3 rounded-2xl font-extrabold text-sm border flex items-center justify-center gap-1.5 ${
+                      state.rejected ? 'bg-rose-600 text-white border-rose-600' : 'bg-rose-50 text-rose-700 border-rose-200'
+                    }">
+                    ${ICONS.x}<span>Reject</span>
+                  </button>
+                </div>
+              </div>
+
+              <div class="${isVerified ? '' : 'opacity-40 pointer-events-none'} transition space-y-2">
+                <p class="text-xs font-extrabold text-slate-500 uppercase">3. Record Session</p>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <button onclick="addPaidStamp()" ${state.busy ? 'disabled' : ''}
+                    class="py-3.5 rounded-2xl vr-gradient text-white font-black text-sm shadow-md flex items-center justify-center gap-1.5">
+                    ${ICONS.bolt}<span>Add +1 Paid Play Stamp</span>
+                  </button>
+                  <button onclick="redeemFreePlay()" ${(c.bankedFreePlays || 0) > 0 && !state.busy ? '' : 'disabled'}
+                    class="py-3.5 rounded-2xl font-black text-sm flex items-center justify-center gap-1.5 ${
+                      (c.bankedFreePlays || 0) > 0 ? 'bg-amber-400 text-slate-950 shadow-md' : 'bg-slate-200 text-slate-400 cursor-not-allowed'
+                    }">
+                    ${ICONS.gift}<span>Redeem Free Play</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          ` : `
+            <div class="app-card rounded-3xl p-8 text-center text-slate-500">
+              <p class="text-sm font-bold text-slate-800">Ready to Scan</p>
+              <p class="text-xs mt-1">Scan a player's QR code or enter their Member ID / Mobile number above.</p>
+            </div>
+          `}
+        </div>
+      `;
+    }
+
+    window.switchStaffTab = async (tab) => {
+      await stopCameraScanner();
+      state.staffTab = tab;
+      render();
+    };
+
+    function renderAdminPortal(root, nav, badge, subtitle) {
+      badge.textContent = 'Admin HQ';
+      badge.className = 'px-2.5 py-1 rounded-full text-[11px] font-extrabold bg-amber-50 text-amber-800 border border-amber-200';
+
+      if (!state.staffProfile || state.staffProfile.role !== 'admin') {
+        subtitle.textContent = 'Admin Authentication Required';
+        nav.classList.add('hidden');
+        root.innerHTML = renderMinimalLogin('Admin HQ Sign In', 'admin');
+        return;
+      }
+
+      subtitle.textContent = `${state.staffProfile.displayName} • Management`;
+      nav.classList.remove('hidden');
+      nav.innerHTML = `
+        <div class="max-w-xl mx-auto grid grid-cols-5 gap-1 px-2 pt-1.5">
+          ${[
+            ['OVERVIEW', 'Reports', ICONS.chart],
+            ['MEMBERS', 'Members', ICONS.users],
+            ['STAFF', 'Staff', ICONS.shield],
+            ['ACTIVITY', 'Activity', ICONS.history],
+            ['SETTINGS', 'Setup/QR', ICONS.settings]
+          ].map(([tab, label, icon]) => `
+            <button onclick="switchAdminTab('${tab}')"
+              class="flex flex-col items-center py-1.5 rounded-xl text-[10px] sm:text-[11px] font-bold transition ${
+                state.adminTab === tab ? 'text-indigo-600 bg-indigo-50' : 'text-slate-500'
+              }">
+              ${icon}<span class="mt-0.5">${label}</span>
+            </button>
+          `).join('')}
+        </div>
+      `;
+
+      if (state.adminTab === 'OVERVIEW') {
+        if (!state.adminOverviewLoaded) loadAdminOverview();
+        const s = state.adminSummary || { totalMembers: 0, totalPaidPlays: 0, totalFreeRedeemed: 0, totalReferralBonuses: 0 };
+        const daily = state.adminDaily || [];
+        const todayStats = daily[daily.length - 1] || { paidPlays: 0, newSignups: 0, freeRedeemed: 0 };
+        const maxBar = Math.max(1, ...daily.map(d => d.paidPlays || 0));
+        const price = state.defaultPlayPrice || 0;
+        const weekPlays = daily.reduce((acc, d) => acc + (d.paidPlays || 0), 0);
+
+        root.innerHTML = `
+          <div class="space-y-4">
+            <div class="flex items-center justify-between">
+              <h2 class="text-base font-black text-slate-900">Business Overview</h2>
+              <button onclick="loadAdminOverview(true)" class="text-xs font-bold text-indigo-600">Refresh</button>
+            </div>
+
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div class="app-card rounded-2xl p-4">
+                <p class="text-[11px] font-bold text-slate-500">Total Members</p>
+                <p class="text-2xl font-black text-slate-900 mt-1">${s.totalMembers}</p>
+              </div>
+              <div class="app-card rounded-2xl p-4">
+                <p class="text-[11px] font-bold text-slate-500">Paid Plays (Today / All)</p>
+                <p class="text-2xl font-black text-indigo-600 mt-1">${todayStats.paidPlays} <span class="text-sm text-slate-400">/ ${s.totalPaidPlays}</span></p>
+              </div>
+              <div class="app-card rounded-2xl p-4">
+                <p class="text-[11px] font-bold text-slate-500">Free Plays Redeemed</p>
+                <p class="text-2xl font-black text-amber-600 mt-1">${s.totalFreeRedeemed}</p>
+              </div>
+              <div class="app-card rounded-2xl p-4">
+                <p class="text-[11px] font-bold text-slate-500">${price > 0 ? 'Weekly Est. Revenue' : 'Referral Bonuses'}</p>
+                <p class="text-2xl font-black text-emerald-600 mt-1">${price > 0 ? (weekPlays * price) : s.totalReferralBonuses}</p>
+              </div>
+            </div>
+
+            <div class="app-card rounded-3xl p-5 space-y-4">
+              <div class="flex items-center justify-between">
+                <div>
+                  <h3 class="text-sm font-black text-slate-900">Last 7 Days Paid Plays</h3>
+                  <p class="text-xs text-slate-500">${weekPlays} plays this week • ${daily.reduce((a, d) => a + (d.newSignups || 0), 0)} new signups</p>
+                </div>
+                ${price > 0 ? `<span class="text-xs font-extrabold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-full">Today: ${todayStats.paidPlays * price}</span>` : ''}
+              </div>
+              <div class="grid grid-cols-7 gap-2 items-end h-32 pt-4">
+                ${daily.map(d => {
+                  const pct = Math.round(((d.paidPlays || 0) / maxBar) * 100);
+                  return `
+                    <div class="flex flex-col items-center gap-1.5 h-full justify-end">
+                      <span class="text-[10px] font-extrabold text-slate-700">${d.paidPlays || 0}</span>
+                      <div class="w-full bg-slate-100 rounded-t-xl flex items-end h-20 overflow-hidden">
+                        <div class="w-full vr-gradient rounded-t-xl" style="height:${Math.max(8, pct)}%"></div>
+                      </div>
+                      <span class="text-[10px] font-bold text-slate-500">${escapeHtml(d.label)}</span>
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+            </div>
+
+            <div class="app-card rounded-3xl p-5 space-y-3">
+              <div class="flex items-center gap-2 text-slate-900">
+                ${ICONS.trophy}<h3 class="text-sm font-black">Top Referrers Leaderboard</h3>
+              </div>
+              ${state.adminLeaderboard.length === 0 ? `<p class="text-xs text-slate-500">No qualified referrals yet.</p>` : `
+                <div class="space-y-2">
+                  ${state.adminLeaderboard.map((c, idx) => `
+                    <div class="flex items-center justify-between bg-slate-50 border border-slate-200 rounded-2xl p-3">
+                      <div class="flex items-center gap-3">
+                        <span class="w-6 h-6 rounded-full bg-indigo-600 text-white text-xs font-black flex items-center justify-center">${idx + 1}</span>
+                        <div>
+                          <p class="text-xs font-extrabold text-slate-900">${escapeHtml(c.name)} <span class="font-mono text-indigo-600">(${escapeHtml(c.id)})</span></p>
+                          <p class="text-[11px] text-slate-500">${c.paidPlays || 0} plays</p>
+                        </div>
+                      </div>
+                      <span class="px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-700 text-xs font-extrabold">${c.qualifiedReferrals || 0} Ref</span>
+                    </div>
+                  `).join('')}
+                </div>
+              `}
+            </div>
+          </div>
+        `;
+        return;
+      }
+
+      if (state.adminTab === 'MEMBERS') {
+        if (!state.adminMembersLoaded) window.loadAdminMembers(true);
+        root.innerHTML = `
+          <div class="space-y-4">
+            <form onsubmit="searchAdminMembers(event)" class="app-card rounded-3xl p-4 flex gap-2">
+              <input id="admin-member-search" type="text" value="${escapeHtml(state.adminMembersSearch)}" placeholder="Search Name, Mobile, or PDVR-1001"
+                class="flex-1 bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:border-indigo-500" />
+              <button type="submit" class="px-4 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-extrabold flex items-center gap-1">
+                ${ICONS.search}<span>Find</span>
+              </button>
+              ${state.adminMembersMode === 'SEARCH' ? `<button type="button" onclick="state.adminMembersSearch=''; loadAdminMembers(true);" class="px-3 py-2.5 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold">All</button>` : ''}
+            </form>
+
+            <div class="app-card rounded-3xl p-4 space-y-2.5">
+              <div class="flex items-center justify-between px-1">
+                <h3 class="text-sm font-black text-slate-900">Members (${state.adminMembers.length})</h3>
+                <button onclick="openModal(renderRegistrationForm(false))" class="text-xs font-extrabold text-indigo-600">+ Add Member</button>
+              </div>
+              ${state.adminMembers.length === 0 ? `<p class="text-xs text-slate-500 text-center py-6">No members found.</p>` : state.adminMembers.map(c => `
+                <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2">
+                  <div onclick="viewCustomerDetailAdmin('${escapeHtml(c.id)}')" class="flex items-center gap-3 min-w-0 cursor-pointer flex-1">
+                    <img src="${c.photo}" class="w-11 h-11 rounded-xl object-cover bg-slate-200 flex-shrink-0" />
+                    <div class="min-w-0">
+                      <p class="text-xs font-extrabold text-slate-900 truncate">${escapeHtml(c.name)} <span class="font-mono text-indigo-600">(${escapeHtml(c.id)})</span></p>
+                      <p class="text-[11px] text-slate-500">${escapeHtml(c.mobile)} • ${c.stamps || 0}/9 • Free: ${c.bankedFreePlays || 0}</p>
+                    </div>
+                  </div>
+                  <div class="flex items-center gap-1 flex-shrink-0">
+                    <button onclick="openEditCustomerModal('${escapeHtml(escapeJsArg(c.id))}')" class="p-2 rounded-xl bg-white border border-slate-200 text-slate-700" title="Edit">${ICONS.edit}</button>
+                    <button onclick="confirmDeleteCustomer('${escapeHtml(escapeJsArg(c.id))}', '${escapeHtml(escapeJsArg(c.name))}')" class="p-2 rounded-xl bg-white border border-rose-200 text-rose-600" title="Delete">${ICONS.trash}</button>
+                  </div>
+                </div>
+              `).join('')}
+
+              ${state.adminMembersCursor ? `
+                <button onclick="loadAdminMembers(false)" class="w-full py-2.5 rounded-xl bg-slate-100 text-slate-700 text-xs font-extrabold">
+                  Load More Members
+                </button>
+              ` : ''}
+            </div>
+          </div>
+        `;
+        return;
+      }
+
+      if (state.adminTab === 'STAFF') {
+        if (!state.adminStaffLoaded) window.loadAdminStaff(true);
+        root.innerHTML = `
+          <div class="space-y-4">
+            <form onsubmit="createStaffAccount(event)" class="app-card rounded-3xl p-5 space-y-3">
+              <h3 class="text-sm font-black text-slate-900">Create Staff Login</h3>
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <input id="new-staff-id" type="text" required placeholder="Staff User ID (e.g. staff01)" class="bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm" />
+                <input id="new-staff-name" type="text" required placeholder="Display Name" class="bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm" />
+                <input id="new-staff-pw" type="password" required minlength="4" placeholder="PIN (min 4 chars)" class="bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm" />
+              </div>
+              <button type="submit" ${state.busy ? 'disabled' : ''} class="w-full py-3 rounded-2xl vr-gradient text-white font-extrabold text-sm">
+                ${state.busy ? 'Creating...' : 'Create Staff Account'}
+              </button>
+            </form>
+
+            <div class="app-card rounded-3xl p-5 space-y-3">
+              <h3 class="text-sm font-black text-slate-900">Active Accounts (${state.adminStaffList.length})</h3>
+              <div class="space-y-2">
+                ${state.adminStaffList.map(st => `
+                  <div class="flex items-center justify-between bg-slate-50 border border-slate-200 rounded-2xl p-3">
+                    <div>
+                      <p class="text-xs font-extrabold text-slate-900">${escapeHtml(st.displayName)} <span class="font-mono text-indigo-600">(${escapeHtml(st.staffId)})</span></p>
+                      <p class="text-[11px] text-slate-500 uppercase font-bold">${escapeHtml(st.role)} • ${st.active ? 'ACTIVE' : 'DISABLED'}</p>
+                    </div>
+                    ${st.role !== 'admin' ? `
+                      <div class="flex items-center gap-1.5">
+                        <button onclick="toggleStaffActive('${escapeHtml(st.uid)}', ${Boolean(st.active)})"
+                          class="px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold border ${st.active ? 'bg-amber-50 border-amber-200 text-amber-800' : 'bg-emerald-50 border-emerald-200 text-emerald-700'}">
+                          ${st.active ? 'Disable' : 'Enable'}
+                        </button>
+                        <button onclick="deleteStaffRecord('${escapeHtml(st.uid)}', '${escapeHtml(st.staffId)}')"
+                          class="p-2 rounded-xl bg-white border border-rose-200 text-rose-600">
+                          ${ICONS.trash}
+                        </button>
+                      </div>
+                    ` : `<span class="text-[10px] font-extrabold text-amber-700 bg-amber-100 px-2 py-0.5 rounded-full">OWNER</span>`}
+                  </div>
+                `).join('')}
+              </div>
+            </div>
+          </div>
+        `;
+        return;
+      }
+
+      if (state.adminTab === 'ACTIVITY') {
+        if (!state.adminTxnsLoaded) window.loadAdminTxns(true);
+        const staffCounts = {};
+        state.adminTxns.filter(t => !t.undone && (t.type === 'PAID_PLAY' || t.type === 'FREE_REDEEMED')).forEach(t => {
+          const key = t.staffId || 'UNKNOWN';
+          if (!staffCounts[key]) staffCounts[key] = { name: t.staffName || key, paid: 0, free: 0 };
+          if (t.type === 'PAID_PLAY') staffCounts[key].paid += 1;
+          else staffCounts[key].free += 1;
+        });
+        const staffSummaryRows = Object.entries(staffCounts);
+
+        root.innerHTML = `
+          <div class="space-y-4">
+            ${staffSummaryRows.length > 0 ? `
+              <div class="app-card rounded-3xl p-5 space-y-2.5">
+                <h3 class="text-sm font-black text-slate-900">Staff-Wise Activity (Loaded Window)</h3>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  ${staffSummaryRows.map(([sid, info]) => `
+                    <div class="bg-slate-50 border border-slate-200 rounded-2xl p-3 flex items-center justify-between">
+                      <div>
+                        <p class="text-xs font-extrabold text-slate-900">${escapeHtml(info.name)}</p>
+                        <p class="text-[11px] font-mono text-slate-500">${escapeHtml(sid)}</p>
+                      </div>
+                      <div class="text-right text-xs font-bold">
+                        <span class="text-indigo-600">${info.paid} Paid</span>
+                        <span class="text-slate-300 mx-1">•</span>
+                        <span class="text-amber-600">${info.free} Free</span>
+                      </div>
+                    </div>
+                  `).join('')}
+                </div>
+              </div>
+            ` : ''}
+
+            <div class="app-card rounded-3xl p-5 space-y-3">
+              <div class="flex items-center justify-between">
+                <h3 class="text-sm font-black text-slate-900">All Transactions</h3>
+                <button onclick="loadAdminTxns(true)" class="text-xs font-bold text-indigo-600">Refresh</button>
+              </div>
+              ${state.adminTxns.length === 0 ? `<p class="text-xs text-slate-500 text-center py-6">No transactions recorded yet.</p>` : `
+                <div class="space-y-2">
+                  ${state.adminTxns.map(t => `
+                    <div class="flex items-center justify-between gap-2 bg-slate-50 border border-slate-200 rounded-2xl p-3 ${t.undone ? 'opacity-60' : ''}">
+                      <div class="min-w-0">
+                        <p class="text-xs font-extrabold text-slate-900 truncate">
+                          ${escapeHtml(t.customerName)} <span class="font-mono text-indigo-600">(${escapeHtml(t.customerId)})</span>
+                        </p>
+                        <p class="text-[11px] text-slate-500">
+                          ${escapeHtml(t.type)} • ${escapeHtml(t.delta)} • Staff: ${escapeHtml(t.staffId)} • ${escapeHtml(formatShortTime(t.time))}
+                          ${t.undone ? ' • UNDONE' : ''}
+                        </p>
+                      </div>
+                      ${!t.undone && (t.type === 'PAID_PLAY' || t.type === 'FREE_REDEEMED') ? `
+                        <button onclick="promptUndoTransaction('${escapeHtml(escapeJsArg(t.id))}')"
+                          class="px-2.5 py-1.5 rounded-xl bg-white border border-rose-200 text-rose-600 text-[11px] font-extrabold flex items-center gap-1 flex-shrink-0">
+                          ${ICONS.undo}<span>Undo</span>
+                        </button>
+                      ` : ''}
+                    </div>
+                  `).join('')}
+                </div>
+                ${state.adminTxnsCursor ? `<button onclick="loadAdminTxns(false)" class="w-full py-2.5 rounded-xl bg-slate-100 text-slate-700 text-xs font-extrabold">Load More</button>` : ''}
+              `}
+            </div>
+          </div>
+        `;
+        return;
+      }
+
+      // SETTINGS / QR / BACKUP
+      const customerUrl = getPortalUrl('');
+      const staffUrl = getPortalUrl('portal=staff');
+      renderRealQR('qr-portal-customer', customerUrl, 108);
+      renderRealQR('qr-portal-staff', staffUrl, 108);
+
+      root.innerHTML = `
+        <div class="space-y-4">
+          <div class="app-card rounded-3xl p-5 space-y-4">
+            <h3 class="text-sm font-black text-slate-900">Stall QR Codes & Portal Links</h3>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div class="bg-slate-50 border border-slate-200 rounded-2xl p-4 text-center space-y-2.5">
+                <span class="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-indigo-100 text-indigo-700">CUSTOMER SELF-SIGNUP</span>
+                <div id="qr-portal-customer" class="flex justify-center bg-white p-2 rounded-xl border border-slate-200 w-fit mx-auto"></div>
+                <button onclick="copyText('${escapeHtml(customerUrl)}', 'Customer Link')" class="w-full py-2 rounded-xl bg-white border border-slate-300 text-xs font-bold">Copy Customer Link</button>
+              </div>
+              <div class="bg-slate-50 border border-slate-200 rounded-2xl p-4 text-center space-y-2.5">
+                <span class="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-100 text-emerald-700">STAFF BOOTH SCANNER</span>
+                <div id="qr-portal-staff" class="flex justify-center bg-white p-2 rounded-xl border border-slate-200 w-fit mx-auto"></div>
+                <button onclick="copyText('${escapeHtml(staffUrl)}', 'Staff Link')" class="w-full py-2 rounded-xl bg-white border border-slate-300 text-xs font-bold">Copy Staff Link</button>
+              </div>
+            </div>
+            <button onclick="window.print()" class="w-full py-2.5 rounded-xl bg-slate-900 text-white text-xs font-extrabold no-print">Print QR Codes</button>
+          </div>
+
+          <form onsubmit="saveAdminSettings(event)" class="app-card rounded-3xl p-5 space-y-3">
+            <h3 class="text-sm font-black text-slate-900">Revenue Calculation (Optional)</h3>
+            <p class="text-xs text-slate-500">Set an optional average play price to estimate daily/weekly revenue in Reports without slowing down Staff.</p>
+            <div class="flex gap-2">
+              <input id="setting-price" type="number" min="0" value="${Number(state.defaultPlayPrice || 0)}" class="flex-1 bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm" />
+              <button type="submit" class="px-5 py-2.5 rounded-xl vr-gradient text-white text-xs font-extrabold">Save</button>
+            </div>
+          </form>
+
+          <div class="app-card rounded-3xl p-5 space-y-3">
+            <h3 class="text-sm font-black text-slate-900">Data Backup (Export & Import)</h3>
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <button onclick="exportDataBackup('CSV')" class="py-3 rounded-2xl bg-emerald-600 text-white text-xs font-extrabold flex items-center justify-center gap-1.5">
+                ${ICONS.download}<span>Export CSV</span>
+              </button>
+              <button onclick="exportDataBackup('JSON')" class="py-3 rounded-2xl bg-indigo-600 text-white text-xs font-extrabold flex items-center justify-center gap-1.5">
+                ${ICONS.download}<span>Export JSON</span>
+              </button>
+              <label class="py-3 rounded-2xl bg-slate-100 border border-slate-300 text-slate-800 text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer">
+                ${ICONS.upload}<span>Import JSON</span>
+                <input type="file" accept=".json" onchange="handleImportJSON(this)" class="hidden" />
+              </label>
+            </div>
+          </div>
+
+          <button onclick="handleSignOut()" class="w-full py-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-rose-700 font-extrabold text-sm flex items-center justify-center gap-2">
+            ${ICONS.logout}<span>Sign Out of Admin HQ</span>
+          </button>
+        </div>
+      `;
+    }
+
+    window.switchAdminTab = (tab) => {
+      state.adminTab = tab;
+      render();
+    };
+
+    // =========================================================================
+    // 15. MAIN RENDER CONTROLLER
+    // =========================================================================
+    window.render = () => {
+      const root = document.getElementById('app-root');
+      const nav = document.getElementById('bottom-nav');
+      const badge = document.getElementById('portal-badge');
+      const subtitle = document.getElementById('header-subtitle');
+
+      if (!activeFirebaseConfig) {
+        nav.classList.add('hidden');
+        root.innerHTML = renderFirebaseNotConfigured();
+        return;
+      }
+
+      if (!state.authReady) {
+        nav.classList.add('hidden');
+        root.innerHTML = `<div class="max-w-sm mx-auto app-card rounded-3xl p-8 text-center mt-10 text-sm font-bold text-slate-500">Connecting...</div>`;
+        return;
+      }
+
+      if (state.role === 'STAFF') return renderStaffPortal(root, nav, badge, subtitle);
+      if (state.role === 'ADMIN') return renderAdminPortal(root, nav, badge, subtitle);
+      return renderCustomerPortal(root, nav, badge, subtitle);
+    };
+
+    // Expose helpers needed by inline DOM handlers
+    window.state = state;
+    window.closeModal = closeModal;
+    window.openModal = openModal;
+    window.formatLoyaltyInput = formatLoyaltyInput;
+    window.loadAdminOverview = loadAdminOverview;
+    window.loadAdminTxns = window.loadAdminTxns;
+    window.loadStaffShiftTxns = loadStaffShiftTxns;
+    window.renderRegistrationForm = renderRegistrationForm;
+
+    render();
+  </script>
+</body>
+</html>
