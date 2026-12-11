@@ -459,6 +459,7 @@ def run_suite(base_url: str, headless: bool, slow_mo: int) -> List[CheckResult]:
                 "manifest-staff.webmanifest",
                 "manifest-admin.webmanifest",
                 "icon.svg",
+                "pdvr_logo-D3KNpztM.png",
                 "sw.js",
                 "firebase-config.js",
             ):

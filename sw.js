@@ -1,4 +1,4 @@
-const CACHE_NAME = 'pdvr-loyalty-v2';
+const CACHE_NAME = 'pdvr-loyalty-v3';
 const APP_SHELL = [
   './',
   './index.html',
@@ -9,7 +9,8 @@ const APP_SHELL = [
   './manifest.webmanifest',
   './manifest-staff.webmanifest',
   './manifest-admin.webmanifest',
-  './icon.svg'
+  './icon.svg',
+  './pdvr_logo-D3KNpztM.png'
 ];
 
 self.addEventListener('install', (event) => {

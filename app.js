@@ -55,7 +55,9 @@ const ICONS = {
   trash: `<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>`,
   download: `<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>`,
   upload: `<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>`,
-  search: `<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>`
+  search: `<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>`,
+  gauge: `<svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 14l4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></svg>`,
+  chevronDown: `<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>`
 };
 
 // =========================================================================
@@ -355,7 +357,7 @@ const state = {
   shiftLoaded: false,
 
   // Admin state
-  adminTab: 'OVERVIEW',            // 'OVERVIEW' | 'MEMBERS' | 'STAFF' | 'ACTIVITY' | 'SETTINGS'
+  adminTab: 'OVERVIEW',            // 'OVERVIEW' | 'MEMBERS' | 'STAFF' | 'ACTIVITY' | 'USAGE' | 'SETTINGS'
   adminSummary: null,
   adminDaily: [],
   adminLeaderboard: [],
@@ -367,6 +369,7 @@ const state = {
   adminStaffList: [],
   adminTxns: [],
   adminTxnsCursor: null,
+  expandedActivityCards: {},
   adminOverviewLoaded: false,
   adminMembersLoaded: false,
   adminStaffLoaded: false,
@@ -2316,12 +2319,13 @@ function renderLoyaltyCard(cust) {
   let boxesHTML = '';
   for (let i = 1; i <= 9; i++) {
     const filled = showAllNine || i <= stamps;
-    boxesHTML += `
-      <div class="aspect-square rounded-xl flex items-center justify-center font-black text-sm border transition ${
-        filled ? 'vr-gradient border-indigo-400 text-white shadow-sm' : 'bg-slate-50 border-slate-200 text-slate-400'
-      }">
-        ${filled ? ICONS.bolt : i}
-      </div>`;
+    boxesHTML += filled
+      ? `<div class="aspect-square rounded-xl overflow-hidden border-2 border-indigo-400 bg-slate-950 shadow-sm relative" title="Stamped #${i}">
+           <img src="./pdvr_logo-D3KNpztM.png" alt="PDVR Stamp" class="w-full h-full object-cover" />
+         </div>`
+      : `<div class="aspect-square rounded-xl flex items-center justify-center font-black text-sm border bg-slate-50 border-slate-200 text-slate-400">
+           ${i}
+         </div>`;
   }
   boxesHTML += `
     <div class="aspect-square rounded-xl flex flex-col items-center justify-center font-black text-[10px] border-2 ${
@@ -2332,7 +2336,7 @@ function renderLoyaltyCard(cust) {
       ${ICONS.gift}<span class="mt-0.5">FREE</span>
     </div>`;
 
-  renderRealQR(`qr-pass-${cust.id}`, directPassUrl, 96);
+  renderRealQR(`qr-pass-${cust.id}`, directPassUrl, 184);
 
   return `
     <div class="max-w-md mx-auto space-y-4">
@@ -2348,21 +2352,22 @@ function renderLoyaltyCard(cust) {
         </div>
 
         <div class="p-5 space-y-4">
-          <div class="flex items-center justify-between gap-3">
-            <div class="flex items-center gap-3 min-w-0">
-              <img src="${cust.photo}" alt="${escapeHtml(cust.name)}" class="w-20 h-20 rounded-2xl object-cover border-2 border-indigo-100 bg-slate-100 flex-shrink-0" />
-              <div class="min-w-0">
-                <p class="text-[10px] font-bold text-slate-400 uppercase">Mobile</p>
-                <p class="text-sm font-mono font-bold text-slate-800">${escapeHtml(maskMobile(cust.mobile))}</p>
-                <span class="inline-flex items-center gap-1 mt-1.5 px-2.5 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold">
-                  ${ICONS.check} Verified
-                </span>
-              </div>
+          <div class="flex items-center gap-3.5 min-w-0">
+            <img src="${cust.photo}" alt="${escapeHtml(cust.name)}" class="w-16 h-16 rounded-2xl object-cover border-2 border-indigo-100 bg-slate-100 flex-shrink-0" />
+            <div class="min-w-0 flex-1">
+              <p class="text-[10px] font-bold text-slate-400 uppercase">Registered Mobile</p>
+              <p class="text-sm font-mono font-bold text-slate-800">${escapeHtml(maskMobile(cust.mobile))}</p>
+              <span class="inline-flex items-center gap-1 mt-1 px-2.5 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold">
+                ${ICONS.check} Photo Verified
+              </span>
             </div>
-            <div class="bg-white p-2 rounded-2xl border border-slate-200 shadow-sm text-center flex-shrink-0">
-              <div id="qr-pass-${escapeHtml(cust.id)}" class="flex items-center justify-center"></div>
-              <p class="text-[9px] font-mono font-bold text-slate-500 mt-1">${escapeHtml(cust.id)}</p>
-            </div>
+          </div>
+
+          <div onclick="openLargeQRModal('${escapeHtml(escapeJsArg(cust.id))}', '${escapeHtml(escapeJsArg(cust.name))}')"
+            class="bg-white p-4 rounded-2xl border-2 border-slate-200 shadow-sm text-center cursor-pointer hover:border-indigo-300 transition">
+            <p class="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 mb-2">Show QR at VR Counter to Stamp</p>
+            <div id="qr-pass-${escapeHtml(cust.id)}" class="flex items-center justify-center mx-auto"></div>
+            <p class="text-xs font-mono font-black text-slate-700 mt-2">${escapeHtml(cust.id)} <span class="font-sans font-semibold text-[11px] text-indigo-600">(Tap to enlarge)</span></p>
           </div>
 
           ${banked > 0 ? `
@@ -2818,16 +2823,17 @@ function renderAdminPortal(root, nav, badge, subtitle) {
   subtitle.textContent = `${state.staffProfile.displayName} • Management`;
   nav.classList.remove('hidden');
   nav.innerHTML = `
-    <div class="max-w-xl mx-auto grid grid-cols-5 gap-1 px-2 pt-1.5">
+    <div class="max-w-2xl mx-auto grid grid-cols-6 gap-0.5 px-1.5 pt-1.5">
       ${[
         ['OVERVIEW', 'Reports', ICONS.chart],
         ['MEMBERS', 'Members', ICONS.users],
         ['STAFF', 'Staff', ICONS.shield],
         ['ACTIVITY', 'Activity', ICONS.history],
-        ['SETTINGS', 'Setup/QR', ICONS.settings]
+        ['USAGE', 'Usage', ICONS.gauge],
+        ['SETTINGS', 'Setup', ICONS.settings]
       ].map(([tab, label, icon]) => `
         <button onclick="switchAdminTab('${tab}')"
-          class="flex flex-col items-center py-1.5 rounded-xl text-[10px] sm:text-[11px] font-bold transition ${
+          class="flex flex-col items-center py-1.5 rounded-xl text-[10px] font-bold transition ${
             state.adminTab === tab ? 'text-indigo-600 bg-indigo-50' : 'text-slate-500'
           }">
           ${icon}<span class="mt-0.5">${label}</span>
@@ -2844,22 +2850,6 @@ function renderAdminPortal(root, nav, badge, subtitle) {
     const maxBar = Math.max(1, ...daily.map(d => d.paidPlays || 0));
     const price = state.defaultPlayPrice || 0;
     const weekPlays = daily.reduce((acc, d) => acc + (d.paidPlays || 0), 0);
-
-    const devUsage = getDeviceUsageToday();
-    const estStallReadsToday = Math.max(
-      devUsage.reads,
-      (todayStats.newSignups || 0) * 3 + (todayStats.paidPlays || 0) * 3 + (todayStats.freeRedeemed || 0) * 2
-    );
-    const estStallWritesToday = Math.max(
-      devUsage.writes,
-      (todayStats.newSignups || 0) * 4 + (todayStats.paidPlays || 0) * 4 + (todayStats.freeRedeemed || 0) * 3
-    );
-    const readPct = Math.min(100, ((estStallReadsToday / 50000) * 100)).toFixed(2);
-    const writePct = Math.min(100, ((estStallWritesToday / 20000) * 100)).toFixed(2);
-    const estStorageMB = (((s.totalMembers || 0) * 22) / 1024).toFixed(2);
-    const fbUsageUrl = activeFirebaseConfig?.projectId
-      ? `https://console.firebase.google.com/project/${activeFirebaseConfig.projectId}/usage`
-      : 'https://console.firebase.google.com/';
 
     root.innerHTML = `
       <div class="space-y-4">
@@ -2884,41 +2874,6 @@ function renderAdminPortal(root, nav, badge, subtitle) {
           <div class="app-card rounded-2xl p-4">
             <p class="text-[11px] font-bold text-slate-500">${price > 0 ? 'Weekly Est. Revenue' : 'Referral Bonuses'}</p>
             <p class="text-2xl font-black text-emerald-600 mt-1">${price > 0 ? (weekPlays * price) : s.totalReferralBonuses}</p>
-          </div>
-        </div>
-
-        <div class="app-card rounded-3xl p-5 space-y-3">
-          <div class="flex items-center justify-between gap-2">
-            <div>
-              <h3 class="text-sm font-black text-slate-900">Firebase Free Tier Usage (Spark Plan)</h3>
-              <p class="text-[11px] text-slate-500">Optimized with offline cache, single-doc card sync &amp; daily summary counters.</p>
-            </div>
-            <a href="${escapeHtml(fbUsageUrl)}" target="_blank" rel="noopener"
-              class="px-3 py-1.5 rounded-xl bg-indigo-50 text-indigo-700 border border-indigo-200 text-[11px] font-extrabold flex-shrink-0">
-              Console Meter
-            </a>
-          </div>
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div class="bg-slate-50 border border-slate-200 rounded-2xl p-3 space-y-1.5">
-              <div class="flex justify-between text-xs font-bold">
-                <span class="text-slate-700">Est. Stall Reads Today</span>
-                <span class="text-indigo-700">${estStallReadsToday} / 50,000 (${readPct}%)</span>
-              </div>
-              <div class="h-2 bg-slate-200 rounded-full overflow-hidden">
-                <div class="h-full vr-gradient rounded-full" style="width:${Math.max(2, Math.min(100, Number(readPct)))}%"></div>
-              </div>
-              <p class="text-[10px] text-slate-500">This browser today: ${devUsage.reads} reads</p>
-            </div>
-            <div class="bg-slate-50 border border-slate-200 rounded-2xl p-3 space-y-1.5">
-              <div class="flex justify-between text-xs font-bold">
-                <span class="text-slate-700">Est. Stall Writes Today</span>
-                <span class="text-emerald-700">${estStallWritesToday} / 20,000 (${writePct}%)</span>
-              </div>
-              <div class="h-2 bg-slate-200 rounded-full overflow-hidden">
-                <div class="h-full bg-emerald-500 rounded-full" style="width:${Math.max(2, Math.min(100, Number(writePct)))}%"></div>
-              </div>
-              <p class="text-[10px] text-slate-500">This browser today: ${devUsage.writes} writes • Est. DB size: ${estStorageMB} MB / 1,024 MB</p>
-            </div>
           </div>
         </div>
 
@@ -3063,6 +3018,90 @@ function renderAdminPortal(root, nav, badge, subtitle) {
     return;
   }
 
+  if (state.adminTab === 'USAGE') {
+    if (!state.adminOverviewLoaded) loadAdminOverview();
+    const s = state.adminSummary || { totalMembers: 0, totalPaidPlays: 0, totalFreeRedeemed: 0, totalReferralBonuses: 0 };
+    const daily = state.adminDaily || [];
+    const todayStats = daily[daily.length - 1] || { paidPlays: 0, newSignups: 0, freeRedeemed: 0 };
+    const devUsage = getDeviceUsageToday();
+    const estStallReadsToday = Math.max(
+      devUsage.reads,
+      (todayStats.newSignups || 0) * 3 + (todayStats.paidPlays || 0) * 3 + (todayStats.freeRedeemed || 0) * 2
+    );
+    const estStallWritesToday = Math.max(
+      devUsage.writes,
+      (todayStats.newSignups || 0) * 4 + (todayStats.paidPlays || 0) * 4 + (todayStats.freeRedeemed || 0) * 3
+    );
+    const readPct = Math.min(100, ((estStallReadsToday / 50000) * 100)).toFixed(2);
+    const writePct = Math.min(100, ((estStallWritesToday / 20000) * 100)).toFixed(2);
+    const estStorageMB = (((s.totalMembers || 0) * 22) / 1024).toFixed(2);
+    const storagePct = Math.min(100, ((Number(estStorageMB) / 1024) * 100)).toFixed(2);
+    const fbUsageUrl = activeFirebaseConfig?.projectId
+      ? `https://console.firebase.google.com/project/${activeFirebaseConfig.projectId}/usage`
+      : 'https://console.firebase.google.com/';
+
+    root.innerHTML = `
+      <div class="space-y-4">
+        <div class="flex items-center justify-between gap-2">
+          <div>
+            <h2 class="text-base font-black text-slate-900">Firebase Free Tier Usage (Spark Plan)</h2>
+            <p class="text-xs text-slate-500">Live quota tracking &amp; call optimization summary.</p>
+          </div>
+          <a href="${escapeHtml(fbUsageUrl)}" target="_blank" rel="noopener"
+            class="px-3 py-2 rounded-xl bg-indigo-50 text-indigo-700 border border-indigo-200 text-xs font-extrabold flex-shrink-0">
+            Console Meter
+          </a>
+        </div>
+
+        <div class="app-card rounded-3xl p-5 space-y-4">
+          <div class="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-2">
+            <div class="flex justify-between text-xs font-extrabold">
+              <span class="text-slate-700">Estimated Stall Reads Today</span>
+              <span class="text-indigo-700">${estStallReadsToday.toLocaleString()} / 50,000 (${readPct}%)</span>
+            </div>
+            <div class="h-2.5 bg-slate-200 rounded-full overflow-hidden">
+              <div class="h-full vr-gradient rounded-full" style="width:${Math.max(2, Math.min(100, Number(readPct)))}%"></div>
+            </div>
+            <p class="text-[11px] text-slate-500">Tracked on this browser today: <strong>${devUsage.reads}</strong> reads</p>
+          </div>
+
+          <div class="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-2">
+            <div class="flex justify-between text-xs font-extrabold">
+              <span class="text-slate-700">Estimated Stall Writes Today</span>
+              <span class="text-emerald-700">${estStallWritesToday.toLocaleString()} / 20,000 (${writePct}%)</span>
+            </div>
+            <div class="h-2.5 bg-slate-200 rounded-full overflow-hidden">
+              <div class="h-full bg-emerald-500 rounded-full" style="width:${Math.max(2, Math.min(100, Number(writePct)))}%"></div>
+            </div>
+            <p class="text-[11px] text-slate-500">Tracked on this browser today: <strong>${devUsage.writes}</strong> writes</p>
+          </div>
+
+          <div class="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-2">
+            <div class="flex justify-between text-xs font-extrabold">
+              <span class="text-slate-700">Estimated Firestore Storage</span>
+              <span class="text-amber-700">${estStorageMB} MB / 1,024 MB (${storagePct}%)</span>
+            </div>
+            <div class="h-2.5 bg-slate-200 rounded-full overflow-hidden">
+              <div class="h-full bg-amber-400 rounded-full" style="width:${Math.max(2, Math.min(100, Number(storagePct)))}%"></div>
+            </div>
+            <p class="text-[11px] text-slate-500">Based on ${s.totalMembers} member(s) with ~22 KB compressed photo + history.</p>
+          </div>
+        </div>
+
+        <div class="app-card rounded-3xl p-5 space-y-2.5">
+          <h3 class="text-sm font-black text-slate-900">Built-In Quota Optimizations</h3>
+          <ul class="text-xs text-slate-600 space-y-1.5 list-disc pl-4 leading-relaxed">
+            <li><strong>Persistent Offline Cache:</strong> Repeated views of unchanged docs use IndexedDB (0 reads).</li>
+            <li><strong>Single-Doc Customer Sync:</strong> Customer cards embed history &amp; notifications (1 read on open).</li>
+            <li><strong>Past-Day Summary Cache:</strong> Past 6 daily report docs cache locally so refreshes read only today.</li>
+            <li><strong>Staff Session Cache:</strong> Re-scanning a player during the same shift reuses cached data.</li>
+          </ul>
+        </div>
+      </div>
+    `;
+    return;
+  }
+
   if (state.adminTab === 'ACTIVITY') {
     if (!state.adminTxnsLoaded) window.loadAdminTxns(true);
     const staffCounts = {};
@@ -3073,6 +3112,27 @@ function renderAdminPortal(root, nav, badge, subtitle) {
       else staffCounts[key].free += 1;
     });
     const staffSummaryRows = Object.entries(staffCounts);
+
+    // Group transactions by Loyalty Card (customerId) for collapsible card view
+    const groupedMap = new Map();
+    state.adminTxns.forEach(t => {
+      const cid = t.customerId || 'UNKNOWN';
+      if (!groupedMap.has(cid)) {
+        groupedMap.set(cid, {
+          customerId: cid,
+          customerName: t.customerName || cid,
+          latestTime: t.time,
+          paidCount: 0,
+          freeCount: 0,
+          txns: []
+        });
+      }
+      const g = groupedMap.get(cid);
+      g.txns.push(t);
+      if (!t.undone && t.type === 'PAID_PLAY') g.paidCount += 1;
+      if (!t.undone && t.type === 'FREE_REDEEMED') g.freeCount += 1;
+    });
+    const cardGroups = Array.from(groupedMap.values());
 
     root.innerHTML = `
       <div class="space-y-4">
@@ -3098,33 +3158,66 @@ function renderAdminPortal(root, nav, badge, subtitle) {
         ` : ''}
 
         <div class="app-card rounded-3xl p-5 space-y-3">
-          <div class="flex items-center justify-between">
-            <h3 class="text-sm font-black text-slate-900">All Transactions</h3>
-            <button onclick="loadAdminTxns(true)" class="text-xs font-bold text-indigo-600">Refresh</button>
-          </div>
-          ${state.adminTxns.length === 0 ? `<p class="text-xs text-slate-500 text-center py-6">No transactions recorded yet.</p>` : `
-            <div class="space-y-2">
-              ${state.adminTxns.map(t => `
-                <div class="flex items-center justify-between gap-2 bg-slate-50 border border-slate-200 rounded-2xl p-3 ${t.undone ? 'opacity-60' : ''}">
-                  <div class="min-w-0">
-                    <p class="text-xs font-extrabold text-slate-900 truncate">
-                      ${escapeHtml(t.customerName)} <span class="font-mono text-indigo-600">(${escapeHtml(t.customerId)})</span>
-                    </p>
-                    <p class="text-[11px] text-slate-500">
-                      ${escapeHtml(t.type)} • ${escapeHtml(t.delta)} • Staff: ${escapeHtml(t.staffId)} • ${escapeHtml(formatShortTime(t.time))}
-                      ${t.undone ? ' • UNDONE' : ''}
-                    </p>
-                  </div>
-                  ${!t.undone && (t.type === 'PAID_PLAY' || t.type === 'FREE_REDEEMED') ? `
-                    <button onclick="promptUndoTransaction('${escapeHtml(escapeJsArg(t.id))}')"
-                      class="px-2.5 py-1.5 rounded-xl bg-white border border-rose-200 text-rose-600 text-[11px] font-extrabold flex items-center gap-1 flex-shrink-0">
-                      ${ICONS.undo}<span>Undo</span>
-                    </button>
-                  ` : ''}
-                </div>
-              `).join('')}
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 class="text-sm font-black text-slate-900">Loyalty Card Transactions (${cardGroups.length} Cards)</h3>
+              <p class="text-[11px] text-slate-500">Tap any loyalty card to expand or collapse its transactions.</p>
             </div>
-            ${state.adminTxnsCursor ? `<button onclick="loadAdminTxns(false)" class="w-full py-2.5 rounded-xl bg-slate-100 text-slate-700 text-xs font-extrabold">Load More</button>` : ''}
+            <div class="flex items-center gap-2 text-xs font-bold">
+              <button onclick="setAllActivityCards(true)" class="text-slate-500 hover:text-slate-800">Expand All</button>
+              <span class="text-slate-300">•</span>
+              <button onclick="setAllActivityCards(false)" class="text-slate-500 hover:text-slate-800">Collapse All</button>
+              <span class="text-slate-300">•</span>
+              <button onclick="loadAdminTxns(true)" class="text-indigo-600">Refresh</button>
+            </div>
+          </div>
+          ${cardGroups.length === 0 ? `<p class="text-xs text-slate-500 text-center py-6">No transactions recorded yet.</p>` : `
+            <div class="space-y-2.5">
+              ${cardGroups.map(g => {
+                const isOpen = Boolean(state.expandedActivityCards[g.customerId]);
+                return `
+                  <div class="rounded-2xl border ${isOpen ? 'border-indigo-300 bg-indigo-50/20' : 'border-slate-200 bg-slate-50'} overflow-hidden">
+                    <button type="button" onclick="toggleActivityCard('${escapeHtml(escapeJsArg(g.customerId))}')"
+                      class="w-full p-3.5 flex items-center justify-between gap-2 text-left hover:bg-slate-100/70 transition">
+                      <div class="min-w-0">
+                        <p class="text-xs font-black text-slate-900 truncate">
+                          ${escapeHtml(g.customerName)} <span class="font-mono text-indigo-600">(${escapeHtml(g.customerId)})</span>
+                        </p>
+                        <p class="text-[11px] text-slate-500 mt-0.5">
+                          ${g.txns.length} event(s) • ${g.paidCount} Paid • ${g.freeCount} Free • Last: ${escapeHtml(formatShortTime(g.latestTime))}
+                        </p>
+                      </div>
+                      <span class="p-1.5 rounded-xl bg-white border border-slate-200 text-slate-600 transition-transform ${isOpen ? 'rotate-180' : ''}">
+                        ${ICONS.chevronDown}
+                      </span>
+                    </button>
+                    ${isOpen ? `
+                      <div class="px-3.5 pb-3.5 space-y-2 border-t border-slate-200/80 pt-2.5 bg-white">
+                        ${g.txns.map(t => `
+                          <div class="flex items-center justify-between gap-2 bg-slate-50 border border-slate-200 rounded-xl p-2.5 ${t.undone ? 'opacity-60' : ''}">
+                            <div class="min-w-0">
+                              <p class="text-xs font-extrabold text-slate-900">
+                                ${escapeHtml(t.type)} <span class="text-indigo-600 font-bold">(${escapeHtml(t.delta)})</span>
+                              </p>
+                              <p class="text-[11px] text-slate-500">
+                                Staff: ${escapeHtml(t.staffId)} • ${escapeHtml(formatShortTime(t.time))}${t.undone ? ' • UNDONE' : ''}
+                              </p>
+                            </div>
+                            ${!t.undone && (t.type === 'PAID_PLAY' || t.type === 'FREE_REDEEMED') ? `
+                              <button onclick="promptUndoTransaction('${escapeHtml(escapeJsArg(t.id))}')"
+                                class="px-2.5 py-1.5 rounded-xl bg-white border border-rose-200 text-rose-600 text-[11px] font-extrabold flex items-center gap-1 flex-shrink-0">
+                                ${ICONS.undo}<span>Undo</span>
+                              </button>
+                            ` : ''}
+                          </div>
+                        `).join('')}
+                      </div>
+                    ` : ''}
+                  </div>
+                `;
+              }).join('')}
+            </div>
+            ${state.adminTxnsCursor ? `<button onclick="loadAdminTxns(false)" class="w-full py-2.5 rounded-xl bg-slate-100 text-slate-700 text-xs font-extrabold">Load More Transactions</button>` : ''}
           `}
         </div>
       </div>
@@ -3136,8 +3229,8 @@ function renderAdminPortal(root, nav, badge, subtitle) {
   const customerUrl = getPortalUrl('');
   const staffUrl = getPortalUrl('staff');
   const adminUrl = getPortalUrl('admin');
-  renderRealQR('qr-portal-customer', customerUrl, 108);
-  renderRealQR('qr-portal-staff', staffUrl, 108);
+  renderRealQR('qr-portal-customer', customerUrl, 180);
+  renderRealQR('qr-portal-staff', staffUrl, 180);
 
   root.innerHTML = `
     <div class="space-y-4">
@@ -3201,6 +3294,42 @@ function renderAdminPortal(root, nav, badge, subtitle) {
 window.switchAdminTab = (tab) => {
   state.adminTab = tab;
   render();
+};
+
+window.toggleActivityCard = (customerId) => {
+  state.expandedActivityCards[customerId] = !state.expandedActivityCards[customerId];
+  render();
+};
+
+window.setAllActivityCards = (expand) => {
+  if (!expand) {
+    state.expandedActivityCards = {};
+  } else {
+    state.adminTxns.forEach(t => {
+      if (t.customerId) state.expandedActivityCards[t.customerId] = true;
+    });
+  }
+  render();
+};
+
+window.openLargeQRModal = (memberId, memberName) => {
+  const directPassUrl = getPortalUrl(`member=${memberId}`);
+  openModal(`
+    <div class="text-center space-y-4">
+      <div class="flex items-center justify-between">
+        <div class="text-left">
+          <h3 class="text-base font-black text-slate-900">${escapeHtml(memberName)}</h3>
+          <p class="text-xs font-mono text-indigo-600 font-bold">${escapeHtml(memberId)}</p>
+        </div>
+        <button onclick="closeModal()" class="p-1.5 rounded-xl bg-slate-100 text-slate-500">${ICONS.x}</button>
+      </div>
+      <div class="bg-white p-4 rounded-2xl border-2 border-slate-200 w-fit mx-auto shadow-sm">
+        <div id="qr-large-modal" class="flex items-center justify-center"></div>
+      </div>
+      <p class="text-xs text-slate-500">Hold steady in front of the Staff Booth camera to scan.</p>
+    </div>
+  `);
+  renderRealQR('qr-large-modal', directPassUrl, 240);
 };
 
 // =========================================================================
