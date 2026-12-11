@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0f172a" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="PDVR Admin" />
+  <title>PDVR Gaming — Admin HQ</title>
+  <link rel="manifest" href="./manifest-admin.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+  <link rel="apple-touch-icon" href="./icon.svg" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet" />
+  <style>
+    :root { --safe-bottom: env(safe-area-inset-bottom, 0px); }
+    body {
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      background-color: #f8fafc;
+      color: #0f172a;
+      -webkit-tap-highlight-color: transparent;
+      padding-bottom: calc(5.5rem + var(--safe-bottom));
+    }
+    .app-card {
+      background: #ffffff;
+      border: 1px solid #e2e8f0;
+      box-shadow: 0 6px 20px -6px rgba(15, 23, 42, 0.06), 0 2px 6px -2px rgba(15, 23, 42, 0.04);
+    }
+    .vr-gradient { background: linear-gradient(135deg, #4f46e5 0%, #6366f1 50%, #0284c7 100%); }
+    .bottom-nav { padding-bottom: calc(0.5rem + var(--safe-bottom)); }
+    @keyframes popIn {
+      from { opacity: 0; transform: scale(0.95) translateY(8px); }
+      to { opacity: 1; transform: scale(1) translateY(0); }
+    }
+    .animate-pop { animation: popIn 0.22s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+    @media print {
+      .no-print { display: none !important; }
+      body { background: #ffffff; padding-bottom: 0; }
+    }
+  </style>
+  <script src="./firebase-config.js"></script>
+</head>
+<body data-portal="ADMIN" class="min-h-screen antialiased selection:bg-indigo-600 selection:text-white">
+  <div id="toast-box" class="fixed top-4 right-4 left-4 sm:left-auto sm:w-96 z-50 pointer-events-none"></div>
+  <div id="modal-overlay" class="fixed inset-0 z-50 hidden items-end sm:items-center justify-center bg-slate-900/55 backdrop-blur-sm p-0 sm:p-4">
+    <div id="modal-card" class="bg-white rounded-t-3xl sm:rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-200 animate-pop max-h-[90vh] overflow-y-auto"></div>
+  </div>
+  <header class="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-slate-200 no-print">
+    <div class="max-w-3xl mx-auto px-4 h-14 flex items-center justify-between gap-2">
+      <div class="flex items-center gap-2.5 min-w-0">
+        <img src="./icon.svg" alt="PDVR Gaming" class="w-9 h-9 rounded-xl shadow-sm flex-shrink-0" />
+        <div class="min-w-0">
+          <h1 class="text-sm sm:text-base font-black tracking-tight text-slate-900 truncate leading-none">PDVR Gaming</h1>
+          <p id="header-subtitle" class="text-[11px] text-slate-500 mt-0.5 font-medium truncate">Admin HQ</p>
+        </div>
+      </div>
+      <div class="flex items-center gap-2 flex-shrink-0">
+        <button id="pwa-install-btn" onclick="triggerPWAInstall()"
+          class="hidden items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-amber-50 text-amber-800 border border-amber-200 text-xs font-bold hover:bg-amber-100 transition">
+          <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          <span>Install</span>
+        </button>
+        <span id="portal-badge" class="px-2.5 py-1 rounded-full text-[11px] font-extrabold bg-amber-50 text-amber-800 border border-amber-200">
+          Admin HQ
+        </span>
+      </div>
+    </div>
+  </header>
+  <main id="app-root" class="max-w-3xl mx-auto px-4 pt-4"></main>
+  <nav id="bottom-nav" class="fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200 bottom-nav no-print hidden"></nav>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

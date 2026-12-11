@@ -2,13 +2,15 @@
 
 A mobile-first, cloud-synced loyalty and referral Progressive Web App (PWA) for **PDVR Gaming**, built for **GitHub Pages** and **Firebase (Spark Free Tier)**.
 
-## Portals
+## Portals & Separate Mobile PWAs
 
-- **Customer Pass & Self-Signup:** `./` (default URL) or `?member=PDVR-1001`
-- **Staff Booth Scanner:** `?portal=staff` (or `#staff`)
-- **Admin HQ Dashboard:** `?portal=admin` (or `#admin`)
+Each portal has its own dedicated URL and PWA manifest so you can install **3 separate apps** on iPhone Safari or Android Chrome (*Share -> Add to Home Screen*):
 
-*(Small **Staff Login** and **Admin Login** links are also available at the bottom of the Customer screen.)*
+- **Customer Pass & Self-Signup (`PDVR Pass`):** `./` (or `?member=PDVR-1001`)
+- **Staff Booth Scanner (`PDVR Staff`):** `./staff.html`
+- **Admin HQ Dashboard (`PDVR Admin`):** `./admin.html`
+
+*(Small **Staff Login** and **Admin Login** links are also available at the bottom of the Customer screen, and `?portal=staff` / `?portal=admin` also work.)*
 
 ## Features
 

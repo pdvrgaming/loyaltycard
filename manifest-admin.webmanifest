@@ -1,0 +1,19 @@
+{
+  "name": "PDVR Gaming — Admin HQ",
+  "short_name": "PDVR Admin",
+  "description": "Owner Management Dashboard for PDVR Gaming.",
+  "start_url": "./admin.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#f8fafc",
+  "theme_color": "#0f172a",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

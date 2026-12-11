@@ -63,7 +63,7 @@ Camera QR scanning only works over `https://` links. GitHub Pages gives you free
 2. Click **`+`** (top right) -> **New repository**.
 3. Name it `pdvr-loyalty` (choose **Public** for free GitHub Pages) -> click **Create repository**.
 4. Click **uploading an existing file** on the next screen.
-5. Drag and drop **all files** from this folder (`index.html`, `firebase-config.js`, `manifest.webmanifest`, `sw.js`, `icon.svg`, `.nojekyll`, `.gitignore`) and click **Commit changes**.
+5. Drag and drop **all files** from this folder (`index.html`, `staff.html`, `admin.html`, `app.js`, `firebase-config.js`, `manifest.webmanifest`, `manifest-staff.webmanifest`, `manifest-admin.webmanifest`, `sw.js`, `icon.svg`, `.nojekyll`, `.gitignore`) and click **Commit changes**.
    *(Tip: Never upload `.csv` or `.backup.json` files to GitHub — `.gitignore` already hides them.)*
 6. Go to your repo's **Settings** -> **Pages** (left sidebar).
 7. Under **Build and deployment**:
@@ -77,7 +77,8 @@ Camera QR scanning only works over `https://` links. GitHub Pages gives you free
 ## Part 3: First-Time Admin & Staff Setup (2 Minutes)
 
 1. Open your Admin link in a browser:
-   `https://YOUR-USERNAME.github.io/pdvr-loyalty/?portal=admin`
+   `https://YOUR-USERNAME.github.io/pdvr-loyalty/admin.html`
+   *(On iPhone Safari or Android Chrome, tap Share -> **Add to Home Screen** on this exact page to install the dedicated **PDVR Admin** app.)*
 2. The first time you open it, you will see **Owner First-Time Setup**:
    - Enter your private **Admin User ID** (e.g., `owner`), **Display Name**, and **PIN / Password** (minimum 4 characters).
    - Click **Create Owner Account**.
@@ -85,8 +86,8 @@ Camera QR scanning only works over `https://` links. GitHub Pages gives you free
 3. Inside Admin HQ:
    - Tap **Staff** at the bottom -> create logins for your employees (**Staff User ID**, **Display Name**, **PIN** min 4 digits/chars). Employees cannot sign up on their own — only you can add, disable, or remove them.
    - Tap **Setup/QR** at the bottom -> **Print** the **Customer Self-Signup** QR code and stick it at your VR booth!
-4. Bookmark the **Staff Booth** link on your counter tablet/phone:
-   `https://YOUR-USERNAME.github.io/pdvr-loyalty/?portal=staff`
+4. Open the **Staff Booth** link on your counter tablet/phone and add it to the home screen (**PDVR Staff**):
+   `https://YOUR-USERNAME.github.io/pdvr-loyalty/staff.html`
 
 ---
 

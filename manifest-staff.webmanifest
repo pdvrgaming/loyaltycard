@@ -1,0 +1,19 @@
+{
+  "name": "PDVR Gaming — Staff Booth",
+  "short_name": "PDVR Staff",
+  "description": "Staff QR Scanner and Stamp Terminal for PDVR Gaming.",
+  "start_url": "./staff.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#f8fafc",
+  "theme_color": "#059669",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
