@@ -94,7 +94,7 @@ Camera QR scanning only works over `https://` links. GitHub Pages gives you free
 ## How Daily Operations Work
 - **Customers** scan the counter QR code on their phone -> sign up with Name, Mobile, Selfie, and optional Friend Member ID -> tap **Install** (or *Add to Home Screen*) to keep their pass like an app.
 - **Staff** sign in at `?portal=staff` -> scan the customer's QR code -> verify their face photo -> tap **Add +1 Paid Play Stamp** (or **Redeem Free Play**).
-- **Referrals**: When a new player signs up with a friend's Member ID, the referral starts as `PENDING`. As soon as that friend completes their **1st paid play**, the referrer automatically gets **+1 free stamp** and sees a popup even if they were offline!
+- **Referrals**: When a new player signs up with a friend's Member ID, the referral starts as `PENDING`. When **3 referred friends** each complete their **1st paid play**, the referrer gets **+1 extra free stamp** (1 bonus per 9-stamp card; once that card completes, they can refer 3 more friends for another bonus stamp).
 
 ---
 

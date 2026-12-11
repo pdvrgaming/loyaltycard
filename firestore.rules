@@ -36,7 +36,7 @@ service cloud.firestore {
     //
     // Collection: referralCodes
     // Document ID: Member ID (e.g. "PDVR-1001")
-    // Fields: id, active (bool) — contains ZERO personal data
+    // Fields: id, active (bool) - contains ZERO personal data
     //
     // Collection: transactions
     // Document ID: Transaction ID
@@ -129,6 +129,7 @@ service cloud.firestore {
           'id', 'ownerUid', 'name', 'nameLower', 'mobile', 'photo',
           'stamps', 'bankedFreePlays', 'freeReady', 'freeRedeemed', 'paidPlays',
           'referredBy', 'referredByRewarded', 'qualifiedReferrals',
+          'cycleRefCount', 'cycleRefClaimed',
           'referralsList', 'recentHistory', 'unreadPopups',
           'joined', 'updatedAt'
         ]) &&
@@ -146,6 +147,8 @@ service cloud.firestore {
         (!('referredBy' in data) || data.referredBy == null || (data.referredBy is string && data.referredBy.size() <= 20)) &&
         data.referredByRewarded is bool &&
         validNonNegInt(data, 'qualifiedReferrals') &&
+        (!('cycleRefCount' in data) || (data.cycleRefCount is int && data.cycleRefCount >= 0 && data.cycleRefCount <= 3)) &&
+        (!('cycleRefClaimed' in data) || data.cycleRefClaimed is bool) &&
         data.referralsList is list && data.referralsList.size() <= 500 &&
         data.recentHistory is list && data.recentHistory.size() <= 60 &&
         data.unreadPopups is list && data.unreadPopups.size() <= 30 &&
@@ -163,7 +166,8 @@ service cloud.firestore {
           'id', 'customerId', 'customerName', 'type', 'delta',
           'stampChange', 'bankedChange', 'staffId', 'staffName',
           'time', 'dayKey', 'undone', 'undoneBy', 'undoReason', 'undoneAt',
-          'qualifiedReferrerId', 'note'
+          'qualifiedReferrerId', 'qualifiedBonusGranted', 'qualifiedCountedInCycle',
+          'prevCycleRefCount', 'prevCycleRefClaimed', 'note'
         ]) &&
         data.id == txnId &&
         validStr(data, 'customerId', 4, 24) &&
@@ -263,7 +267,9 @@ service cloud.firestore {
             request.resource.data.freeRedeemed == 0 &&
             request.resource.data.paidPlays == 0 &&
             request.resource.data.qualifiedReferrals == 0 &&
-            request.resource.data.referredByRewarded == false
+            request.resource.data.referredByRewarded == false &&
+            (!('cycleRefCount' in request.resource.data) || request.resource.data.cycleRefCount == 0) &&
+            (!('cycleRefClaimed' in request.resource.data) || request.resource.data.cycleRefClaimed == false)
           )
         );
 
