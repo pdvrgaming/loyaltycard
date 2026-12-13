@@ -394,7 +394,7 @@ if ('serviceWorker' in navigator) {
     }
   });
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('./sw.js?v=8', { updateViaCache: 'none' }).then(reg => {
+    navigator.serviceWorker.register('./sw.js?v=9', { updateViaCache: 'none' }).then(reg => {
       reg.update().catch(() => { });
     }).catch(() => { });
   });
@@ -2490,66 +2490,56 @@ function renderLoyaltyCard(cust) {
       ${ICONS.gift}<span class="mt-0.5 leading-none">FREE</span>
     </div>`;
 
-  const remainingLabel = showAllNine || banked > 0 ? 'Ready' : `${9 - stamps} Play${9 - stamps === 1 ? '' : 's'}`;
+  const remainingLabel = showAllNine || banked > 0 ? 'Free Ready' : `${9 - stamps} left`;
 
-  renderRealQR(`qr-pass-${cust.id}`, directPassUrl, 184);
+  renderRealQR(`qr-pass-${cust.id}`, directPassUrl, 86);
 
   return `
     <div class="max-w-md mx-auto space-y-3">
       <div class="rounded-3xl overflow-hidden border border-[#E2D6BE] shadow-sm bg-[#F5EFE2] text-slate-900">
-        <!-- Warm Wallet Header: Center-top PDVR Gaming, Full Name Below, Highlighted ID Below -->
-        <div class="bg-[#EADFC8] px-5 py-4 border-b border-[#DFD2B6] text-center space-y-2">
-          <div class="inline-flex items-center justify-center gap-2">
-            <img src="./pdvr_logo-D3KNpztM.png" alt="PDVR" class="w-7 h-7 rounded-lg object-cover border border-white/80 shadow-sm" />
-            <span class="text-xs font-black uppercase tracking-[0.22em] text-[#6E5F44]">PDVR Gaming</span>
+        <!-- Warm Cream Split Header: Left Details + Large Bold Amber ID | Right Tap-to-Zoom QR -->
+        <div class="bg-[#EADFC8] px-4 py-4 border-b border-[#DFD2B6] flex items-center justify-between gap-3">
+          <div class="min-w-0 flex-1 space-y-1.5">
+            <div class="inline-flex items-center gap-1.5">
+              <img src="./pdvr_logo-D3KNpztM.png" alt="PDVR" class="w-5 h-5 rounded-md object-cover border border-white/80" />
+              <span class="text-[10px] font-black uppercase tracking-[0.18em] text-[#6E5F44]">PDVR Gaming</span>
+            </div>
+            <h2 class="text-base font-bold text-slate-950 leading-snug break-words">
+              ${escapeHtml(cust.name)}
+            </h2>
+            <div class="flex flex-wrap items-center gap-2 pt-0.5">
+              <span class="inline-block bg-amber-400 text-slate-950 border border-amber-500 px-3.5 py-1.5 rounded-xl font-mono text-base font-black tracking-wider shadow-sm">
+                ${escapeHtml(cust.id)}
+              </span>
+              <span class="text-[11px] font-bold ${banked > 0 ? 'text-amber-800' : 'text-[#6E5F44]'}">${remainingLabel}</span>
+            </div>
           </div>
-          <h2 class="text-xl sm:text-2xl font-black tracking-tight text-slate-950 leading-snug break-words">
-            ${escapeHtml(cust.name)}
-          </h2>
-          <div>
-            <span class="inline-block bg-white text-slate-900 border-2 border-[#B9A47C] shadow-sm px-4 py-1 rounded-xl font-mono text-sm sm:text-base font-black tracking-wider">
-              ${escapeHtml(cust.id)}
-            </span>
-          </div>
+          <button type="button" onclick="openLargeQRModal('${escapeHtml(escapeJsArg(cust.id))}', '${escapeHtml(escapeJsArg(cust.name))}')"
+            class="bg-white p-2.5 rounded-2xl border border-[#D8C9AA] shadow-sm flex flex-col items-center justify-center flex-shrink-0 hover:scale-[1.02] transition cursor-pointer">
+            <div id="qr-pass-${escapeHtml(cust.id)}" class="flex items-center justify-center"></div>
+            <span class="text-[10px] font-bold text-slate-500 mt-1 leading-none">Tap to zoom</span>
+          </button>
         </div>
 
-        <!-- Goal, Centered Scannable QR & 5x2 Stamp Card -->
-        <div class="px-5 py-4 space-y-4">
-          <div class="flex items-start justify-between gap-3">
-            <div>
-              <p class="text-[11px] font-bold uppercase tracking-wider text-[#827357]">Loyalty Goal</p>
-              <p class="text-base font-extrabold text-slate-900">${banked > 0 ? 'Free VR Session Unlocked' : '1 Free VR Session'}</p>
-            </div>
-            <div class="text-right flex-shrink-0">
-              <p class="text-[11px] font-bold uppercase tracking-wider text-[#827357]">Remaining</p>
-              <p class="text-base font-black ${banked > 0 ? 'text-amber-700' : 'text-slate-900'}">${remainingLabel}</p>
-            </div>
-          </div>
-
-          <!-- Centered Scannable QR -->
-          <div onclick="openLargeQRModal('${escapeHtml(escapeJsArg(cust.id))}', '${escapeHtml(escapeJsArg(cust.name))}')"
-            class="bg-white p-4 rounded-2xl border border-[#E5DAC3] shadow-sm w-fit mx-auto text-center cursor-pointer hover:border-[#B9A47C] transition">
-            <div id="qr-pass-${escapeHtml(cust.id)}" class="flex items-center justify-center mx-auto"></div>
-            <p class="text-[11px] font-mono font-extrabold text-slate-700 mt-2">${escapeHtml(cust.id)} <span class="font-sans font-semibold text-[#7A6B50]">• Tap to enlarge</span></p>
-          </div>
-
+        <!-- Middle Stamps & Bottom Message -->
+        <div class="p-4 space-y-3.5">
           ${banked > 0 ? `
             <div class="bg-amber-50 border border-amber-300 rounded-2xl p-3.5 flex items-center justify-between">
               <div class="flex items-center gap-2.5 text-amber-900">
                 ${ICONS.gift}
                 <div>
                   <p class="text-xs font-black">${banked} Free VR Play${banked > 1 ? 's' : ''} Available</p>
-                  <p class="text-[11px] text-amber-700">Show QR to staff to redeem</p>
+                  <p class="text-[11px] text-amber-700">Tap QR above &amp; show staff to redeem</p>
                 </div>
               </div>
               <span class="px-2.5 py-1 rounded-full bg-amber-400 text-slate-950 text-[11px] font-black">READY</span>
             </div>
           ` : ''}
 
-          <div class="space-y-2 pt-1">
+          <div class="space-y-2">
             <div class="flex items-center justify-between text-[11px] font-bold text-[#6E5F44]">
               <span>${paidStampCount} Paid • ${refStampCount} Referred</span>
-              <span>${stampTypes.length}/9</span>
+              <span>${stampTypes.length}/9 Stamps</span>
             </div>
             <div class="grid grid-cols-5 gap-2">${boxesHTML}</div>
           </div>
@@ -2842,7 +2832,7 @@ function renderStaffPortal(root, nav, badge, subtitle) {
     return;
   }
 
-  if (subtitle) subtitle.textContent = `${state.staffProfile.displayName} (${state.staffProfile.staffId}) • v8`;
+  if (subtitle) subtitle.textContent = `${state.staffProfile.displayName} (${state.staffProfile.staffId}) • v9`;
   nav.classList.remove('hidden');
   nav.innerHTML = `
     <div class="max-w-md mx-auto grid grid-cols-4 gap-1 px-2 pt-1.5">
@@ -3013,7 +3003,7 @@ function renderAdminPortal(root, nav, badge, subtitle) {
     return;
   }
 
-  if (subtitle) subtitle.textContent = `${state.staffProfile.displayName} • Management • v8`;
+  if (subtitle) subtitle.textContent = `${state.staffProfile.displayName} • Management • v9`;
   nav.classList.remove('hidden');
   nav.innerHTML = `
     <div class="max-w-2xl mx-auto grid grid-cols-6 gap-0.5 px-1.5 pt-1.5">
