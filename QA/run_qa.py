@@ -233,7 +233,7 @@ def run_suite(base_url: str, headless: bool, slow_mo: int) -> List[CheckResult]:
                 kept_mobile = page.input_value("#reg-mobile") == "9876500001"
                 preview_has_img = page.locator("#reg-preview-box img").count() == 1
                 no_initials_btn = page.get_by_role("button", name="Initials Avatar").count() == 0
-                has_staff_note = "photo needed for verification for staff" in page.inner_text("body").lower()
+                has_staff_note = "a photo is required for staff verification." in page.inner_text("body").lower()
             else:
                 kept_name = kept_mobile = preview_has_img = no_initials_btn = has_staff_note = False
 

@@ -90,7 +90,7 @@ function safeReplaceUrl(queryStr) {
     const base = window.location.pathname || '/';
     const next = base + (queryStr ? '?' + queryStr : '');
     window.history.replaceState({}, '', next);
-  } catch {}
+  } catch { }
 }
 
 function getPortalUrl(target) {
@@ -394,9 +394,9 @@ if ('serviceWorker' in navigator) {
     }
   });
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('./sw.js?v=7', { updateViaCache: 'none' }).then(reg => {
-      reg.update().catch(() => {});
-    }).catch(() => {});
+    navigator.serviceWorker.register('./sw.js?v=8', { updateViaCache: 'none' }).then(reg => {
+      reg.update().catch(() => { });
+    }).catch(() => { });
   });
 }
 
@@ -438,7 +438,7 @@ window.triggerPWAInstall = async () => {
 // =========================================================================
 async function stopCameraScanner() {
   if (state.qrScannerRunning && html5QrScanner) {
-    try { await html5QrScanner.stop(); } catch {}
+    try { await html5QrScanner.stop(); } catch { }
   }
   state.qrScannerRunning = false;
 }
@@ -467,7 +467,7 @@ window.toggleCameraQRScanner = async () => {
             try {
               const u = new URL(extracted);
               extracted = u.searchParams.get('member') || extracted;
-            } catch {}
+            } catch { }
           }
           await stopCameraScanner();
           await window.lookupCustomerForStaff(extracted);
@@ -503,7 +503,7 @@ function trackFirebaseOps(reads = 0, writes = 0) {
       reads: cur.reads + reads,
       writes: cur.writes + writes
     }));
-  } catch {}
+  } catch { }
 }
 
 async function trackedGetDoc(ref) {
@@ -615,7 +615,7 @@ if (auth) {
           try {
             const mapSnap = await trackedGetDoc(doc(db, 'customerUidMap', user.uid));
             if (mapSnap.exists()) state.customerPassId = mapSnap.data().memberId;
-          } catch {}
+          } catch { }
         }
         if (state.customerPassId) {
           subscribeToCustomerCard(state.customerPassId);
@@ -731,7 +731,7 @@ window.handleSignOut = async () => {
   state.adminMembersLoaded = false;
   state.adminStaffLoaded = false;
   state.adminTxnsLoaded = false;
-  try { await signOut(auth); } catch {}
+  try { await signOut(auth); } catch { }
   render();
 };
 
@@ -750,7 +750,7 @@ function subscribeToCustomerCard(memberId) {
     trackFirebaseOps(1, 0);
     if (snap.exists()) {
       state.activeCustomer = snap.data();
-      try { localStorage.setItem('pdvr_last_member_id', memberId); } catch {}
+      try { localStorage.setItem('pdvr_last_member_id', memberId); } catch { }
       render();
       checkAndShowUnreadPopups();
     } else {
@@ -761,7 +761,7 @@ function subscribeToCustomerCard(memberId) {
     if (err?.code === 'permission-denied') {
       state.activeCustomer = null;
       state.customerPassId = '';
-      try { localStorage.removeItem('pdvr_last_member_id'); } catch {}
+      try { localStorage.removeItem('pdvr_last_member_id'); } catch { }
       showToast('error', 'Access Denied', 'Sign in with your Mobile Number and 4-digit Pass PIN to view this card.');
       render();
     }
@@ -775,7 +775,7 @@ async function loadMyPendingReferrals(memberId) {
     state.pendingReferrals = snaps.docs.map(d => d.data());
     state.pendingReferralsLoadedFor = memberId;
     render();
-  } catch {}
+  } catch { }
 }
 
 async function checkAndShowUnreadPopups() {
@@ -791,7 +791,7 @@ async function checkAndShowUnreadPopups() {
       unreadPopups: remaining,
       updatedAt: new Date().toISOString()
     });
-  } catch {}
+  } catch { }
 
   openModal(`
     <div class="text-center space-y-4">
@@ -1072,8 +1072,8 @@ window.switchCustomerPass = async () => {
   state.activeCustomer = null;
   state.pendingReferrals = [];
   state.pendingReferralsLoadedFor = '';
-  try { localStorage.removeItem('pdvr_last_member_id'); } catch {}
-  try { await signOut(auth); } catch {}
+  try { localStorage.removeItem('pdvr_last_member_id'); } catch { }
+  try { await signOut(auth); } catch { }
   safeReplaceUrl('');
   render();
 };
@@ -1663,16 +1663,16 @@ window.confirmUndoTransaction = async (e, txnId) => {
         const refRev = reversedBonusStamp
           ? applyStampsToAccount(referrer.stamps || 0, referrer.bankedFreePlays || 0, -1)
           : {
-              stamps: referrer.stamps || 0,
-              bankedFreePlays: referrer.bankedFreePlays || 0,
-              freeReady: Boolean(referrer.freeReady)
-            };
+            stamps: referrer.stamps || 0,
+            bankedFreePlays: referrer.bankedFreePlays || 0,
+            freeReady: Boolean(referrer.freeReady)
+          };
         const revList = (referrer.referralsList || []).filter(item => item.refereeId !== cust.id);
         const revCycleCount = reversedBonusStamp
           ? 2
           : wasCounted
-          ? Math.max(0, Number(referrer.cycleRefCount || 0) - 1)
-          : Number(referrer.cycleRefCount || 0);
+            ? Math.max(0, Number(referrer.cycleRefCount || 0) - 1)
+            : Number(referrer.cycleRefCount || 0);
         const revCycleClaimed = reversedBonusStamp ? false : Boolean(referrer.cycleRefClaimed);
 
         tx.update(referrerRef, {
@@ -1685,15 +1685,15 @@ window.confirmUndoTransaction = async (e, txnId) => {
           referralsList: revList,
           recentHistory: reversedBonusStamp
             ? [{
-                id: voidTxnId + '-REF',
-                type: 'VOID',
-                delta: 'Referral Bonus Reversed',
-                stampsAfter: refRev.stamps,
-                staffId: staff.staffId,
-                staffName: staff.displayName,
-                time: nowIso,
-                note: reason
-              }, ...(referrer.recentHistory || [])].slice(0, 40)
+              id: voidTxnId + '-REF',
+              type: 'VOID',
+              delta: 'Referral Bonus Reversed',
+              stampsAfter: refRev.stamps,
+              staffId: staff.staffId,
+              staffName: staff.displayName,
+              time: nowIso,
+              note: reason
+            }, ...(referrer.recentHistory || [])].slice(0, 40)
             : (referrer.recentHistory || []),
           updatedAt: nowIso
         });
@@ -1792,7 +1792,7 @@ async function loadStaffShiftTxns(force = false) {
     state.shiftTxns = snaps.docs.map(d => d.data()).filter(t => t.staffId === myId);
     state.shiftLoaded = true;
     render();
-  } catch {}
+  } catch { }
 }
 
 // =========================================================================
@@ -1808,7 +1808,7 @@ async function loadAdminOverview(force = false) {
 
     // Cache past 6 immutable days locally so Admin refreshes only read TODAY (1 read instead of 7)
     let pastCache = {};
-    try { pastCache = JSON.parse(localStorage.getItem('pdvr_daily_cache_v1') || '{}'); } catch {}
+    try { pastCache = JSON.parse(localStorage.getItem('pdvr_daily_cache_v1') || '{}'); } catch { }
     const todayKey = getDayKey();
 
     const dailyPromises = [];
@@ -1825,7 +1825,7 @@ async function loadAdminOverview(force = false) {
             : { newSignups: 0, paidPlays: 0, freeRedeemed: 0, referralBonuses: 0 };
           if (dk !== todayKey) {
             pastCache[dk] = dData;
-            try { localStorage.setItem('pdvr_daily_cache_v1', JSON.stringify(pastCache)); } catch {}
+            try { localStorage.setItem('pdvr_daily_cache_v1', JSON.stringify(pastCache)); } catch { }
           }
           return { dayKey: dk, label, ...dData };
         }));
@@ -2087,7 +2087,7 @@ window.confirmDeleteCustomer = (memberId, memberName) => {
     danger: true,
     onConfirm: async () => {
       await trackedDeleteDoc(doc(db, 'customers', memberId));
-      try { await trackedDeleteDoc(doc(db, 'referralCodes', memberId)); } catch {}
+      try { await trackedDeleteDoc(doc(db, 'referralCodes', memberId)); } catch { }
       await trackedSetDoc(doc(db, 'stats', 'summary'), {
         totalMembers: increment(-1),
         totalPaidPlays: increment(0),
@@ -2110,7 +2110,7 @@ window.viewCustomerDetailAdmin = async (memberId) => {
   try {
     const pSnap = await trackedGetDocs(collection(db, 'customers', memberId, 'pendingReferrals'));
     pendingRows = pSnap.docs.map(d => d.data());
-  } catch {}
+  } catch { }
   const qualRefs = c.referralsList || [];
   const qualIds = new Set(qualRefs.map(r => r.refereeId));
   const refs = [...pendingRows.filter(p => !qualIds.has(p.refereeId)), ...qualRefs];
@@ -2315,7 +2315,7 @@ window.nativeShareInvite = async (memberId) => {
         url: inviteUrl
       });
       return;
-    } catch {}
+    } catch { }
   }
   window.copyText(inviteUrl, 'Referral Invite Link');
 };
@@ -2483,10 +2483,9 @@ function renderLoyaltyCard(cust) {
     }
   }
   boxesHTML += `
-    <div class="aspect-square rounded-xl flex flex-col items-center justify-center font-black text-[10px] ${
-      banked > 0
-        ? 'bg-amber-400 border border-amber-500 text-slate-950 shadow-sm'
-        : 'bg-amber-50/70 border border-dashed border-amber-500/50 text-amber-800'
+    <div class="aspect-square rounded-xl flex flex-col items-center justify-center font-black text-[10px] ${banked > 0
+      ? 'bg-amber-400 border border-amber-500 text-slate-950 shadow-sm'
+      : 'bg-amber-50/70 border border-dashed border-amber-500/50 text-amber-800'
     }">
       ${ICONS.gift}<span class="mt-0.5 leading-none">FREE</span>
     </div>`;
@@ -2564,8 +2563,8 @@ function renderLoyaltyCard(cust) {
             </div>
             <p class="text-[11px] text-slate-600 mt-1 leading-relaxed">
               ${cust.cycleRefClaimed
-                ? 'Bonus stamp earned on this card! Complete your 9 stamps to unlock another 3-friend referral bonus.'
-                : `Refer ${3 - Number(cust.cycleRefCount || 0)} more friend(s) who complete 1 paid play to earn +1 bonus stamp.`}
+      ? 'Bonus stamp earned on this card! Complete your 9 stamps to unlock another 3-friend referral bonus.'
+      : `Refer ${3 - Number(cust.cycleRefCount || 0)} more friend(s) who complete 1 paid play to earn +1 bonus stamp.`}
             </p>
           </div>
         </div>
@@ -2620,7 +2619,7 @@ function renderRegistrationForm(isSelfRegister) {
               <input id="reg-photo-input" type="file" accept="image/*" capture="user" onchange="handlePhotoSelect(this)" class="hidden" />
             </label>
           </div>
-          <p class="text-[11px] font-bold text-slate-600">Photo needed for verification for STAFF</p>
+          <p class="text-[11px] font-bold text-slate-600">A photo is required for staff verification.</p>
         </div>
       </div>
 
@@ -2668,15 +2667,14 @@ function renderCustomerPortal(root, nav, badge, subtitle) {
   nav.innerHTML = `
     <div class="max-w-md mx-auto grid grid-cols-4 gap-1 px-2 pt-1.5">
       ${[
-        ['CARD', 'My Card', ICONS.card],
-        ['HISTORY', 'History', ICONS.history],
-        ['REFERRALS', 'Referrals', ICONS.users],
-        ['REGISTER', 'New Pass', ICONS.userPlus]
-      ].map(([tab, label, icon]) => `
+      ['CARD', 'My Card', ICONS.card],
+      ['HISTORY', 'History', ICONS.history],
+      ['REFERRALS', 'Referrals', ICONS.users],
+      ['REGISTER', 'New Pass', ICONS.userPlus]
+    ].map(([tab, label, icon]) => `
         <button onclick="state.customerTab='${tab}'; render();"
-          class="flex flex-col items-center py-1.5 rounded-xl text-[11px] font-bold transition ${
-            state.customerTab === tab ? 'text-indigo-600 bg-indigo-50' : 'text-slate-500'
-          }">
+          class="flex flex-col items-center py-1.5 rounded-xl text-[11px] font-bold transition ${state.customerTab === tab ? 'text-indigo-600 bg-indigo-50' : 'text-slate-500'
+      }">
           ${icon}<span class="mt-0.5">${label}</span>
         </button>
       `).join('')}
@@ -2783,9 +2781,8 @@ function renderCustomerPortal(root, nav, badge, subtitle) {
         <div class="app-card rounded-3xl p-5 space-y-3">
           <div class="flex items-center justify-between">
             <h2 class="text-base font-black text-slate-900">3-Friend Referral Bonus</h2>
-            <span class="px-2.5 py-1 rounded-full border text-xs font-extrabold ${
-              cycleClaimed ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-indigo-50 text-indigo-700 border-indigo-200'
-            }">
+            <span class="px-2.5 py-1 rounded-full border text-xs font-extrabold ${cycleClaimed ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-indigo-50 text-indigo-700 border-indigo-200'
+      }">
               ${cycleClaimed ? 'Bonus Claimed (3/3)' : `${cycleCount} / 3 This Card`}
             </span>
           </div>
@@ -2814,13 +2811,12 @@ function renderCustomerPortal(root, nav, badge, subtitle) {
                     <p class="text-xs font-extrabold text-slate-900">${escapeHtml(r.refereeName)}</p>
                     <p class="text-[11px] text-slate-500 font-mono">${escapeHtml(r.refereeId)}</p>
                   </div>
-                  <span class="px-2.5 py-1 rounded-full text-[10px] font-extrabold ${
-                    r.status === 'QUALIFIED'
-                      ? 'bg-emerald-100 text-emerald-700'
-                      : r.status === 'CYCLE_CAPPED'
-                      ? 'bg-slate-200 text-slate-700'
-                      : 'bg-amber-100 text-amber-700'
-                  }">
+                  <span class="px-2.5 py-1 rounded-full text-[10px] font-extrabold ${r.status === 'QUALIFIED'
+          ? 'bg-emerald-100 text-emerald-700'
+          : r.status === 'CYCLE_CAPPED'
+            ? 'bg-slate-200 text-slate-700'
+            : 'bg-amber-100 text-amber-700'
+        }">
                     ${r.status === 'CYCLE_CAPPED' ? 'CARD CAP REACHED' : escapeHtml(r.status)}
                   </span>
                 </div>
@@ -2846,19 +2842,18 @@ function renderStaffPortal(root, nav, badge, subtitle) {
     return;
   }
 
-  if (subtitle) subtitle.textContent = `${state.staffProfile.displayName} (${state.staffProfile.staffId}) • v7`;
+  if (subtitle) subtitle.textContent = `${state.staffProfile.displayName} (${state.staffProfile.staffId}) • v8`;
   nav.classList.remove('hidden');
   nav.innerHTML = `
     <div class="max-w-md mx-auto grid grid-cols-4 gap-1 px-2 pt-1.5">
       ${[
-        ['SCAN', 'Scan', ICONS.qr],
-        ['REGISTER', 'Register', ICONS.userPlus],
-        ['SHIFT', 'My Shift', ICONS.history]
-      ].map(([tab, label, icon]) => `
+      ['SCAN', 'Scan', ICONS.qr],
+      ['REGISTER', 'Register', ICONS.userPlus],
+      ['SHIFT', 'My Shift', ICONS.history]
+    ].map(([tab, label, icon]) => `
         <button onclick="switchStaffTab('${tab}')"
-          class="flex flex-col items-center py-1.5 rounded-xl text-[11px] font-bold transition ${
-            state.staffTab === tab ? 'text-indigo-600 bg-indigo-50' : 'text-slate-500'
-          }">
+          class="flex flex-col items-center py-1.5 rounded-xl text-[11px] font-bold transition ${state.staffTab === tab ? 'text-indigo-600 bg-indigo-50' : 'text-slate-500'
+      }">
           ${icon}<span class="mt-0.5">${label}</span>
         </button>
       `).join('')}
@@ -2919,9 +2914,8 @@ function renderStaffPortal(root, nav, badge, subtitle) {
         <div class="flex items-center justify-between">
           <span class="text-xs font-extrabold uppercase text-slate-500">1. Scan QR or Find Member</span>
           <button onclick="toggleCameraQRScanner()"
-            class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-extrabold ${
-              state.qrScannerRunning ? 'bg-rose-600 text-white' : 'bg-indigo-50 text-indigo-700 border border-indigo-200'
-            }">
+            class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-extrabold ${state.qrScannerRunning ? 'bg-rose-600 text-white' : 'bg-indigo-50 text-indigo-700 border border-indigo-200'
+    }">
             ${ICONS.camera}<span>${state.qrScannerRunning ? 'Stop Camera' : 'Scan QR'}</span>
           </button>
         </div>
@@ -2963,15 +2957,13 @@ function renderStaffPortal(root, nav, badge, subtitle) {
             <p class="text-xs font-extrabold text-slate-500 uppercase mb-2">2. Verify Player Photo</p>
             <div class="grid grid-cols-2 gap-2.5">
               <button onclick="verifyCustomerPhoto()"
-                class="py-3 rounded-2xl font-extrabold text-sm border flex items-center justify-center gap-1.5 ${
-                  isVerified ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                }">
+                class="py-3 rounded-2xl font-extrabold text-sm border flex items-center justify-center gap-1.5 ${isVerified ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+      }">
                 ${ICONS.check}<span>Verify</span>
               </button>
               <button onclick="rejectCustomerPhoto()"
-                class="py-3 rounded-2xl font-extrabold text-sm border flex items-center justify-center gap-1.5 ${
-                  state.rejected ? 'bg-rose-600 text-white border-rose-600' : 'bg-rose-50 text-rose-700 border-rose-200'
-                }">
+                class="py-3 rounded-2xl font-extrabold text-sm border flex items-center justify-center gap-1.5 ${state.rejected ? 'bg-rose-600 text-white border-rose-600' : 'bg-rose-50 text-rose-700 border-rose-200'
+      }">
                 ${ICONS.x}<span>Reject</span>
               </button>
             </div>
@@ -2985,9 +2977,8 @@ function renderStaffPortal(root, nav, badge, subtitle) {
                 ${ICONS.bolt}<span>Add +1 Paid Play Stamp</span>
               </button>
               <button onclick="redeemFreePlay()" ${(c.bankedFreePlays || 0) > 0 && !state.busy ? '' : 'disabled'}
-                class="py-3.5 rounded-2xl font-black text-sm flex items-center justify-center gap-1.5 ${
-                  (c.bankedFreePlays || 0) > 0 ? 'bg-amber-400 text-slate-950 shadow-md' : 'bg-slate-200 text-slate-400 cursor-not-allowed'
-                }">
+                class="py-3.5 rounded-2xl font-black text-sm flex items-center justify-center gap-1.5 ${(c.bankedFreePlays || 0) > 0 ? 'bg-amber-400 text-slate-950 shadow-md' : 'bg-slate-200 text-slate-400 cursor-not-allowed'
+      }">
                 ${ICONS.gift}<span>Redeem Free Play</span>
               </button>
             </div>
@@ -3022,22 +3013,21 @@ function renderAdminPortal(root, nav, badge, subtitle) {
     return;
   }
 
-  if (subtitle) subtitle.textContent = `${state.staffProfile.displayName} • Management • v7`;
+  if (subtitle) subtitle.textContent = `${state.staffProfile.displayName} • Management • v8`;
   nav.classList.remove('hidden');
   nav.innerHTML = `
     <div class="max-w-2xl mx-auto grid grid-cols-6 gap-0.5 px-1.5 pt-1.5">
       ${[
-        ['OVERVIEW', 'Reports', ICONS.chart],
-        ['MEMBERS', 'Members', ICONS.users],
-        ['STAFF', 'Staff', ICONS.shield],
-        ['ACTIVITY', 'Activity', ICONS.history],
-        ['USAGE', 'Usage', ICONS.gauge],
-        ['SETTINGS', 'Setup', ICONS.settings]
-      ].map(([tab, label, icon]) => `
+      ['OVERVIEW', 'Reports', ICONS.chart],
+      ['MEMBERS', 'Members', ICONS.users],
+      ['STAFF', 'Staff', ICONS.shield],
+      ['ACTIVITY', 'Activity', ICONS.history],
+      ['USAGE', 'Usage', ICONS.gauge],
+      ['SETTINGS', 'Setup', ICONS.settings]
+    ].map(([tab, label, icon]) => `
         <button onclick="switchAdminTab('${tab}')"
-          class="flex flex-col items-center py-1.5 rounded-xl text-[10px] font-bold transition ${
-            state.adminTab === tab ? 'text-indigo-600 bg-indigo-50' : 'text-slate-500'
-          }">
+          class="flex flex-col items-center py-1.5 rounded-xl text-[10px] font-bold transition ${state.adminTab === tab ? 'text-indigo-600 bg-indigo-50' : 'text-slate-500'
+      }">
           ${icon}<span class="mt-0.5">${label}</span>
         </button>
       `).join('')}
@@ -3089,8 +3079,8 @@ function renderAdminPortal(root, nav, badge, subtitle) {
           </div>
           <div class="grid grid-cols-7 gap-2 items-end h-32 pt-4">
             ${daily.map(d => {
-              const pct = Math.round(((d.paidPlays || 0) / maxBar) * 100);
-              return `
+      const pct = Math.round(((d.paidPlays || 0) / maxBar) * 100);
+      return `
                 <div class="flex flex-col items-center gap-1.5 h-full justify-end">
                   <span class="text-[10px] font-extrabold text-slate-700">${d.paidPlays || 0}</span>
                   <div class="w-full bg-slate-100 rounded-t-xl flex items-end h-20 overflow-hidden">
@@ -3099,7 +3089,7 @@ function renderAdminPortal(root, nav, badge, subtitle) {
                   <span class="text-[10px] font-bold text-slate-500">${escapeHtml(d.label)}</span>
                 </div>
               `;
-            }).join('')}
+    }).join('')}
           </div>
         </div>
 
@@ -3376,8 +3366,8 @@ function renderAdminPortal(root, nav, badge, subtitle) {
           ${cardGroups.length === 0 ? `<p class="text-xs text-slate-500 text-center py-6">No transactions recorded yet.</p>` : `
             <div class="space-y-2.5">
               ${cardGroups.map(g => {
-                const isOpen = Boolean(state.expandedActivityCards[g.customerId]);
-                return `
+      const isOpen = Boolean(state.expandedActivityCards[g.customerId]);
+      return `
                   <div class="rounded-2xl border ${isOpen ? 'border-indigo-300 bg-indigo-50/20' : 'border-slate-200 bg-slate-50'} overflow-hidden">
                     <button type="button" onclick="toggleActivityCard('${escapeHtml(escapeJsArg(g.customerId))}')"
                       class="w-full p-3.5 flex items-center justify-between gap-2 text-left hover:bg-slate-100/70 transition">
@@ -3417,7 +3407,7 @@ function renderAdminPortal(root, nav, badge, subtitle) {
                     ` : ''}
                   </div>
                 `;
-              }).join('')}
+    }).join('')}
             </div>
             ${state.adminTxnsCursor ? `<button onclick="loadAdminTxns(false)" class="w-full py-2.5 rounded-xl bg-slate-100 text-slate-700 text-xs font-extrabold">Load More Transactions</button>` : ''}
           `}
