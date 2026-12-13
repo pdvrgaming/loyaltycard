@@ -5,6 +5,7 @@ QA/.env
 QA/.venv/
 QA/screenshots/
 QA/reports/
+promo/
 *.pem
 *.key
 *firebase-adminsdk*.json

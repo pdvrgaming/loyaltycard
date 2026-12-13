@@ -26,6 +26,7 @@ import {
   getDocs,
   onSnapshot,
   runTransaction,
+  writeBatch,
   increment
 } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
 
@@ -363,6 +364,7 @@ const state = {
   adminLeaderboard: [],
   adminLeaderboardAt: 0,
   adminMembers: [],
+  adminAllMembersCache: null,
   adminMembersCursor: null,
   adminMembersSearch: '',
   adminMembersMode: 'LIST',        // 'LIST' | 'SEARCH'
@@ -394,7 +396,7 @@ if ('serviceWorker' in navigator) {
     }
   });
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('./sw.js?v=9', { updateViaCache: 'none' }).then(reg => {
+    navigator.serviceWorker.register('./sw.js?v=10', { updateViaCache: 'none' }).then(reg => {
       reg.update().catch(() => { });
     }).catch(() => { });
   });
@@ -907,15 +909,31 @@ window.submitRegistration = async (e, isSelfRegister) => {
       }
     } catch (authErr) {
       if (authErr?.code === 'auth/email-already-in-use') {
+        // If Admin previously deleted this member from Firestore, allow re-registering when the owner verifies their original PIN
+        let recoveredOrphanUid = '';
         if (isSelfRegister) {
-          state.customerTab = 'CARD';
-          showToast('info', 'Number Already Registered', 'Sign in under My Card using your Mobile Number and 4-digit PIN.');
-        } else {
-          showToast('error', 'Already Registered', 'A pass already exists for this mobile number.');
+          try {
+            const existingCred = await signInWithEmailAndPassword(auth, custEmail, toInternalPin(pin));
+            const mapSnap = await trackedGetDoc(doc(db, 'customerUidMap', existingCred.user.uid));
+            if (!mapSnap.exists()) {
+              recoveredOrphanUid = existingCred.user.uid;
+            }
+          } catch { }
         }
-        return;
+        if (recoveredOrphanUid) {
+          ownerUid = recoveredOrphanUid;
+        } else {
+          if (isSelfRegister) {
+            state.customerTab = 'CARD';
+            showToast('info', 'Number Already Registered', 'Sign in under My Card using your Mobile Number and 4-digit PIN.');
+          } else {
+            showToast('error', 'Already Registered', 'A pass already exists for this mobile number (or deleted user must self-register with original PIN).');
+          }
+          return;
+        }
+      } else {
+        throw authErr;
       }
-      throw authErr;
     }
 
     // 3. Atomic transaction for Member ID + Customer + UID Map + Referral Code + Daily Stats
@@ -1006,6 +1024,7 @@ window.submitRegistration = async (e, isSelfRegister) => {
 
     state.regPhoto = '';
     state.regRefCode = '';
+    state.adminAllMembersCache = null;
     state.adminMembersLoaded = false;
     state.adminOverviewLoaded = false;
     trackFirebaseOps(referrerId ? 2 : 1, referrerId ? 7 : 6);
@@ -1225,8 +1244,11 @@ window.addPaidStamp = async () => {
       };
 
       const shouldQualifyReferral = Boolean(referrer && referrerRef && !cust.referredByRewarded);
-      const refAlreadyClaimed = shouldQualifyReferral && Boolean(referrer.cycleRefClaimed);
-      const refPrevCount = shouldQualifyReferral ? Number(referrer.cycleRefCount || 0) : 0;
+      const refHasCompletedCardWaiting = Boolean(referrer) && (referrer.stamps || 0) === 0 && (referrer.bankedFreePlays || 0) > 0;
+      const refHasCurrentRefStamp = Boolean(referrer) && getCurrentCardStampTypes(referrer).includes('ref');
+      const refStaleClaim = Boolean(referrer?.cycleRefClaimed) && (refHasCompletedCardWaiting || (!refHasCurrentRefStamp && (referrer.stamps || 0) > 0));
+      const refAlreadyClaimed = shouldQualifyReferral && Boolean(referrer.cycleRefClaimed) && !refStaleClaim;
+      const refPrevCount = shouldQualifyReferral ? (refStaleClaim ? 0 : Number(referrer.cycleRefCount || 0)) : 0;
       const refNextCount = shouldQualifyReferral && !refAlreadyClaimed ? (refPrevCount + 1) : refPrevCount;
       const grantBonusStamp = shouldQualifyReferral && !refAlreadyClaimed && refNextCount === 3;
       const countedInCycle = shouldQualifyReferral && !refAlreadyClaimed && refNextCount <= 3;
@@ -1308,7 +1330,7 @@ window.addPaidStamp = async () => {
           freeReady: Boolean(referrer.freeReady)
         };
         let nextRefCycleCount = refNextCount;
-        let nextRefCycleClaimed = Boolean(referrer.cycleRefClaimed);
+        let nextRefCycleClaimed = refStaleClaim ? false : Boolean(referrer.cycleRefClaimed);
         let nextRefHistory = [...(referrer.recentHistory || [])];
 
         if (grantBonusStamp) {
@@ -1851,6 +1873,7 @@ async function loadAdminOverview(force = false) {
 window.loadAdminMembers = async (reset = false) => {
   if (!db) return;
   if (!reset && state.adminMembersLoaded && !state.adminMembersCursor) return;
+  if (reset) state.adminAllMembersCache = null;
   try {
     const constraints = [orderBy('joined', 'desc'), limit(25)];
     if (!reset && state.adminMembersCursor) {
@@ -1875,22 +1898,26 @@ window.searchAdminMembers = async (e) => {
   if (!raw) return window.loadAdminMembers(true);
 
   try {
-    const direct = await findCustomerByIdOrMobile(raw);
-    if (direct) {
-      state.adminMembers = [direct];
-      state.adminMembersMode = 'SEARCH';
-      state.adminMembersCursor = null;
-      render();
-      return;
+    if (!Array.isArray(state.adminAllMembersCache)) {
+      const snaps = await trackedGetDocs(query(collection(db, 'customers'), orderBy('joined', 'desc'), limit(500)));
+      state.adminAllMembersCache = snaps.docs.map(d => d.data());
     }
     const qLower = raw.toLowerCase();
-    const snaps = await trackedGetDocs(query(
-      collection(db, 'customers'),
-      where('nameLower', '>=', qLower),
-      where('nameLower', '<=', qLower + '\uf8ff'),
-      limit(20)
-    ));
-    state.adminMembers = snaps.docs.map(d => d.data());
+    const qDigits = raw.replace(/\D/g, '');
+    let matches = state.adminAllMembersCache.filter(c => {
+      const nameStr = (c.nameLower || String(c.name || '').toLowerCase());
+      const idStr = String(c.id || '').toLowerCase();
+      const mobStr = String(c.mobile || '');
+      if (nameStr.includes(qLower)) return true;
+      if (idStr.includes(qLower)) return true;
+      if (qDigits && (mobStr.includes(qDigits) || idStr.includes(qDigits))) return true;
+      return false;
+    });
+    if (matches.length === 0) {
+      const direct = await findCustomerByIdOrMobile(raw);
+      if (direct) matches = [direct];
+    }
+    state.adminMembers = matches;
     state.adminMembersMode = 'SEARCH';
     state.adminMembersCursor = null;
     render();
@@ -2061,6 +2088,7 @@ window.saveEditedCustomer = async (e, memberId) => {
       note: 'Admin profile/stamp update'
     };
 
+    const startedNewCycle = bankedFreePlays > (prev.bankedFreePlays || 0) || (stamps === 0 && (prev.stamps || 0) > 0);
     await updateDoc(custRef, {
       name,
       nameLower: name.toLowerCase(),
@@ -2069,9 +2097,11 @@ window.saveEditedCustomer = async (e, memberId) => {
       stamps,
       bankedFreePlays,
       freeReady: bankedFreePlays > 0,
+      ...(startedNewCycle ? { cycleRefCount: 0, cycleRefClaimed: false } : {}),
       recentHistory: [hist, ...(prev.recentHistory || [])].slice(0, 40),
       updatedAt: nowIso
     });
+    state.adminAllMembersCache = null;
     showToast('success', 'Customer Updated', `${name} (${memberId}) saved.`);
     await window.loadAdminMembers(true);
   } catch (err) {
@@ -2079,27 +2109,185 @@ window.saveEditedCustomer = async (e, memberId) => {
   }
 };
 
+async function batchDeleteRefs(refs) {
+  for (let i = 0; i < refs.length; i += 400) {
+    const chunk = refs.slice(i, i + 400);
+    const batch = writeBatch(db);
+    chunk.forEach(ref => batch.delete(ref));
+    await batch.commit();
+    trackFirebaseOps(0, chunk.length);
+  }
+}
+
 window.confirmDeleteCustomer = (memberId, memberName) => {
   showConfirmModal({
     title: `Delete ${memberName}?`,
-    message: `Permanently delete ${memberName} (${memberId})? This cannot be undone.`,
+    message: `Permanently delete ${memberName} (${memberId}), all their stamps, and all their Activity transactions? This cannot be undone.`,
     confirmLabel: 'Delete Permanently',
     danger: true,
     onConfirm: async () => {
-      await trackedDeleteDoc(doc(db, 'customers', memberId));
-      try { await trackedDeleteDoc(doc(db, 'referralCodes', memberId)); } catch { }
-      await trackedSetDoc(doc(db, 'stats', 'summary'), {
-        totalMembers: increment(-1),
-        totalPaidPlays: increment(0),
-        totalFreeRedeemed: increment(0),
-        totalReferralBonuses: increment(0),
-        updatedAt: new Date().toISOString()
-      }, { merge: true });
-      showToast('success', 'Deleted', `${memberName} removed.`);
-      await window.loadAdminMembers(true);
-      state.adminOverviewLoaded = false;
+      try {
+        const custSnap = await trackedGetDoc(doc(db, 'customers', memberId));
+        const custData = custSnap.exists() ? custSnap.data() : null;
+
+        const [txnSnaps, pendSnaps] = await Promise.all([
+          trackedGetDocs(query(collection(db, 'transactions'), where('customerId', '==', memberId))),
+          trackedGetDocs(collection(db, 'customers', memberId, 'pendingReferrals')).catch(() => ({ docs: [] }))
+        ]);
+
+        let paidSub = 0;
+        let freeSub = 0;
+        let refBonusSub = 0;
+        const refsToDelete = [];
+
+        txnSnaps.docs.forEach(d => {
+          refsToDelete.push(d.ref);
+          const t = d.data();
+          if (!t.undone) {
+            if (t.type === 'PAID_PLAY') paidSub += 1;
+            else if (t.type === 'FREE_REDEEMED') freeSub += 1;
+            else if (t.type === 'REFERRAL_BONUS') refBonusSub += 1;
+          }
+        });
+        pendSnaps.docs.forEach(d => refsToDelete.push(d.ref));
+        refsToDelete.push(doc(db, 'customers', memberId));
+        refsToDelete.push(doc(db, 'referralCodes', memberId));
+        if (custData?.ownerUid) {
+          refsToDelete.push(doc(db, 'customerUidMap', custData.ownerUid));
+        }
+
+        await batchDeleteRefs(refsToDelete);
+
+        const sumSnap = await trackedGetDoc(doc(db, 'stats', 'summary'));
+        if (sumSnap.exists()) {
+          const s = sumSnap.data();
+          await trackedSetDoc(doc(db, 'stats', 'summary'), {
+            totalMembers: Math.max(0, (s.totalMembers || 0) - 1),
+            totalPaidPlays: Math.max(0, (s.totalPaidPlays || 0) - paidSub),
+            totalFreeRedeemed: Math.max(0, (s.totalFreeRedeemed || 0) - freeSub),
+            totalReferralBonuses: Math.max(0, (s.totalReferralBonuses || 0) - refBonusSub),
+            updatedAt: new Date().toISOString()
+          });
+        }
+
+        state.adminTxns = state.adminTxns.filter(t => t.customerId !== memberId);
+        delete state.expandedActivityCards[memberId];
+        state.adminAllMembersCache = null;
+        if (state.scannedCustomer?.id === memberId) {
+          state.scannedCustomer = null;
+          state.verifiedToken = null;
+          state.rejected = false;
+        }
+        delete state.staffLookupCache[memberId];
+        if (custData?.mobile) delete state.staffLookupCache[custData.mobile];
+        state.adminLeaderboard = [];
+        state.adminOverviewLoaded = false;
+        state.adminTxnsLoaded = false;
+
+        showToast('success', 'Member Deleted', `${memberName} and all their activity records removed.`);
+        await window.loadAdminMembers(true);
+      } catch (err) {
+        showToast('error', 'Delete Failed', err.message || 'Could not delete member.');
+      }
     }
   });
+};
+
+window.promptClearAllData = () => {
+  openModal(`
+    <form onsubmit="executeClearAllData(event)" class="space-y-4">
+      <div class="flex items-center justify-between">
+        <h3 class="text-lg font-black text-rose-700">Clear All Business Data?</h3>
+        <button type="button" onclick="closeModal()" class="p-1.5 rounded-xl bg-slate-100 text-slate-500">${ICONS.x}</button>
+      </div>
+      <div class="bg-rose-50 border border-rose-200 rounded-2xl p-3.5 text-xs text-rose-900 leading-relaxed">
+        This will permanently delete <strong>ALL members, stamps, free plays, referrals, and transaction activity</strong>, and reset Member IDs back to <strong>PDVR-1001</strong>. Your Admin &amp; Staff logins will stay active.
+      </div>
+      <div>
+        <label class="text-xs font-bold text-slate-700 block mb-1">Type <span class="font-mono text-rose-700">DELETE ALL</span> to confirm</label>
+        <input id="clear-all-confirm-input" type="text" required placeholder="Type DELETE ALL"
+          class="w-full bg-slate-50 border border-rose-300 rounded-xl px-3.5 py-2.5 text-sm font-mono font-bold focus:outline-none focus:border-rose-500" />
+      </div>
+      <div class="grid grid-cols-2 gap-2.5 pt-1">
+        <button type="button" onclick="closeModal()" class="py-3 rounded-2xl bg-slate-100 text-slate-700 font-bold text-sm">Cancel</button>
+        <button type="submit" class="py-3 rounded-2xl bg-rose-600 text-white font-extrabold text-sm">Clear Everything</button>
+      </div>
+    </form>
+  `);
+};
+
+window.executeClearAllData = async (e) => {
+  e.preventDefault();
+  const typed = document.getElementById('clear-all-confirm-input')?.value.trim();
+  if (typed !== 'DELETE ALL') {
+    return showToast('error', 'Confirmation Mismatch', 'Type DELETE ALL exactly to proceed.');
+  }
+  closeModal();
+  if (!db || state.busy) return;
+  state.busy = true;
+  render();
+
+  try {
+    const [custSnaps, txnSnaps, dailySnaps] = await Promise.all([
+      trackedGetDocs(collection(db, 'customers')),
+      trackedGetDocs(collection(db, 'transactions')),
+      trackedGetDocs(collection(db, 'stats_daily'))
+    ]);
+
+    const refsToDelete = [];
+    for (const d of custSnaps.docs) {
+      const c = d.data();
+      refsToDelete.push(d.ref);
+      refsToDelete.push(doc(db, 'referralCodes', d.id));
+      if (c.ownerUid) refsToDelete.push(doc(db, 'customerUidMap', c.ownerUid));
+      try {
+        const pendSnaps = await trackedGetDocs(collection(db, 'customers', d.id, 'pendingReferrals'));
+        pendSnaps.docs.forEach(p => refsToDelete.push(p.ref));
+      } catch { }
+    }
+    txnSnaps.docs.forEach(d => refsToDelete.push(d.ref));
+    dailySnaps.docs.forEach(d => refsToDelete.push(d.ref));
+
+    await batchDeleteRefs(refsToDelete);
+
+    const nowIso = new Date().toISOString();
+    await trackedSetDoc(doc(db, 'stats', 'summary'), {
+      totalMembers: 0,
+      totalPaidPlays: 0,
+      totalFreeRedeemed: 0,
+      totalReferralBonuses: 0,
+      updatedAt: nowIso
+    });
+    await trackedSetDoc(doc(db, 'counters', 'main'), { nextMemberNumber: 1001 });
+
+    state.adminMembers = [];
+    state.adminAllMembersCache = null;
+    state.adminMembersCursor = null;
+    state.adminMembersSearch = '';
+    state.adminMembersMode = 'LIST';
+    state.adminTxns = [];
+    state.adminTxnsCursor = null;
+    state.expandedActivityCards = {};
+    state.adminSummary = { totalMembers: 0, totalPaidPlays: 0, totalFreeRedeemed: 0, totalReferralBonuses: 0 };
+    state.adminDaily = [];
+    state.adminLeaderboard = [];
+    state.staffLookupCache = {};
+    state.shiftTxns = [];
+    state.scannedCustomer = null;
+    state.verifiedToken = null;
+    state.rejected = false;
+    state.adminOverviewLoaded = false;
+    state.adminMembersLoaded = false;
+    state.adminTxnsLoaded = false;
+    state.shiftLoaded = false;
+
+    showToast('success', 'All Data Cleared', 'All members, stamps, referrals, and activity data wiped clean.');
+  } catch (err) {
+    showToast('error', 'Clear Failed', err.message || 'Could not clear all data.');
+  } finally {
+    state.busy = false;
+    render();
+  }
 };
 
 window.viewCustomerDetailAdmin = async (memberId) => {
@@ -2265,6 +2453,7 @@ window.handleImportJSON = (input) => {
             await trackedSetDoc(doc(db, 'referralCodes', c.id), { id: c.id, active: true });
           }
           await setDoc(doc(db, 'counters', 'main'), { nextMemberNumber: maxNum + 1 });
+          state.adminAllMembersCache = null;
           state.adminMembersLoaded = false;
           state.adminOverviewLoaded = false;
           showToast('success', 'Import Complete', `${list.length} members restored.`);
@@ -2455,6 +2644,20 @@ function renderBottomInstallLink() {
   `;
 }
 
+function getEffectiveCycleStatus(cust, stampTypes) {
+  const banked = cust.bankedFreePlays || 0;
+  const stamps = cust.stamps || 0;
+  const showAllNine = banked > 0 && stamps === 0;
+  const types = stampTypes || getCurrentCardStampTypes(cust);
+  const hasRefOnCard = types.includes('ref');
+  const rawClaimed = Boolean(cust.cycleRefClaimed);
+  // Once an old card is completed (9/9) or a new card starts without its own referral stamp,
+  // reset display back to the 3-friend referral prompt.
+  const cycleClaimed = rawClaimed && !showAllNine && hasRefOnCard;
+  const cycleCount = cycleClaimed ? 3 : (showAllNine && rawClaimed ? 0 : Number(cust.cycleRefCount || 0));
+  return { cycleClaimed, cycleCount };
+}
+
 function renderLoyaltyCard(cust) {
   const banked = cust.bankedFreePlays || 0;
   const stamps = cust.stamps || 0;
@@ -2463,6 +2666,9 @@ function renderLoyaltyCard(cust) {
   const stampTypes = getCurrentCardStampTypes(cust);
   const paidStampCount = stampTypes.filter(t => t === 'paid').length;
   const refStampCount = stampTypes.filter(t => t === 'ref').length;
+  const completedCards = (cust.freeRedeemed || 0) + banked;
+  const usingCardNumber = showAllNine ? Math.max(1, completedCards) : (completedCards + 1);
+  const { cycleClaimed, cycleCount } = getEffectiveCycleStatus(cust, stampTypes);
 
   let boxesHTML = '';
   for (let i = 1; i <= 9; i++) {
@@ -2536,6 +2742,17 @@ function renderLoyaltyCard(cust) {
             </div>
           ` : ''}
 
+          <div class="grid grid-cols-2 gap-2">
+            <div class="rounded-xl bg-white/80 border border-[#E2D6BE] px-3 py-2 flex items-center justify-between">
+              <span class="text-[10px] font-bold uppercase tracking-wider text-[#827357]">Using Now</span>
+              <span class="text-xs font-black text-slate-950">Card #${usingCardNumber}</span>
+            </div>
+            <div class="rounded-xl bg-white/80 border border-[#E2D6BE] px-3 py-2 flex items-center justify-between">
+              <span class="text-[10px] font-bold uppercase tracking-wider text-[#827357]">Completed</span>
+              <span class="text-xs font-black ${completedCards > 0 ? 'text-emerald-700' : 'text-slate-950'}">${completedCards} Card${completedCards === 1 ? '' : 's'}</span>
+            </div>
+          </div>
+
           <div class="space-y-2">
             <div class="flex items-center justify-between text-[11px] font-bold text-[#6E5F44]">
               <span>${paidStampCount} Paid • ${refStampCount} Referred</span>
@@ -2544,17 +2761,17 @@ function renderLoyaltyCard(cust) {
             <div class="grid grid-cols-5 gap-2">${boxesHTML}</div>
           </div>
 
-          <div class="rounded-2xl p-3 border ${cust.cycleRefClaimed ? 'bg-emerald-50/90 border-emerald-200' : 'bg-white/75 border-[#E2D6BE]'}">
+          <div class="rounded-2xl p-3 border ${cycleClaimed ? 'bg-emerald-50/90 border-emerald-200' : 'bg-white/75 border-[#E2D6BE]'}">
             <div class="flex items-center justify-between gap-2">
-              <span class="text-[11px] font-extrabold uppercase ${cust.cycleRefClaimed ? 'text-emerald-800' : 'text-[#6F6249]'}">3-Friend Referral Bonus</span>
-              <span class="px-2.5 py-0.5 rounded-full bg-white text-[10px] font-extrabold border ${cust.cycleRefClaimed ? 'text-emerald-700 border-emerald-200' : 'text-[#6F6249] border-[#D8C9AA]'}">
-                ${cust.cycleRefClaimed ? '1/1 CLAIMED' : `${Number(cust.cycleRefCount || 0)} / 3 PLAYED`}
+              <span class="text-[11px] font-extrabold uppercase ${cycleClaimed ? 'text-emerald-800' : 'text-[#6F6249]'}">3-Friend Referral Bonus</span>
+              <span class="px-2.5 py-0.5 rounded-full bg-white text-[10px] font-extrabold border ${cycleClaimed ? 'text-emerald-700 border-emerald-200' : 'text-[#6F6249] border-[#D8C9AA]'}">
+                ${cycleClaimed ? '1/1 CLAIMED' : `${cycleCount} / 3 PLAYED`}
               </span>
             </div>
             <p class="text-[11px] text-slate-600 mt-1 leading-relaxed">
-              ${cust.cycleRefClaimed
+              ${cycleClaimed
       ? 'Bonus stamp earned on this card! Complete your 9 stamps to unlock another 3-friend referral bonus.'
-      : `Refer ${3 - Number(cust.cycleRefCount || 0)} more friend(s) who complete 1 paid play to earn +1 bonus stamp.`}
+      : `Refer ${3 - cycleCount} more friend(s) who complete 1 paid play to earn +1 bonus stamp.`}
             </p>
           </div>
         </div>
@@ -2762,8 +2979,7 @@ function renderCustomerPortal(root, nav, badge, subtitle) {
     const qualifiedIds = new Set(qualifiedRefs.map(r => r.refereeId));
     const pendingOnly = (state.pendingReferrals || []).filter(p => !qualifiedIds.has(p.refereeId));
     const refs = [...pendingOnly, ...qualifiedRefs];
-    const cycleCount = Number(cust.cycleRefCount || 0);
-    const cycleClaimed = Boolean(cust.cycleRefClaimed);
+    const { cycleClaimed, cycleCount } = getEffectiveCycleStatus(cust);
     const inviteUrl = getPortalUrl(`ref=${cust.id}`);
 
     root.innerHTML = `
@@ -2832,7 +3048,7 @@ function renderStaffPortal(root, nav, badge, subtitle) {
     return;
   }
 
-  if (subtitle) subtitle.textContent = `${state.staffProfile.displayName} (${state.staffProfile.staffId}) • v9`;
+  if (subtitle) subtitle.textContent = `${state.staffProfile.displayName} (${state.staffProfile.staffId}) • v10`;
   nav.classList.remove('hidden');
   nav.innerHTML = `
     <div class="max-w-md mx-auto grid grid-cols-4 gap-1 px-2 pt-1.5">
@@ -3003,7 +3219,7 @@ function renderAdminPortal(root, nav, badge, subtitle) {
     return;
   }
 
-  if (subtitle) subtitle.textContent = `${state.staffProfile.displayName} • Management • v9`;
+  if (subtitle) subtitle.textContent = `${state.staffProfile.displayName} • Management • v10`;
   nav.classList.remove('hidden');
   nav.innerHTML = `
     <div class="max-w-2xl mx-auto grid grid-cols-6 gap-0.5 px-1.5 pt-1.5">
@@ -3114,7 +3330,7 @@ function renderAdminPortal(root, nav, badge, subtitle) {
     root.innerHTML = `
       <div class="space-y-4">
         <form onsubmit="searchAdminMembers(event)" class="app-card rounded-3xl p-4 flex gap-2">
-          <input id="admin-member-search" type="text" value="${escapeHtml(state.adminMembersSearch)}" placeholder="Search Name, Mobile, or PDVR-1001"
+          <input id="admin-member-search" type="text" value="${escapeHtml(state.adminMembersSearch)}" placeholder="First, middle, last name, phone, or ID"
             class="flex-1 bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:border-indigo-500" />
           <button type="submit" class="px-4 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-extrabold flex items-center gap-1">
             ${ICONS.search}<span>Find</span>
@@ -3464,6 +3680,17 @@ function renderAdminPortal(root, nav, badge, subtitle) {
             <input type="file" accept=".json" onchange="handleImportJSON(this)" class="hidden" />
           </label>
         </div>
+      </div>
+
+      <div class="app-card rounded-3xl p-5 space-y-3 border-rose-200">
+        <div>
+          <h3 class="text-sm font-black text-rose-700">Danger Zone — Clear All Data</h3>
+          <p class="text-xs text-slate-500 mt-0.5">Delete all customer passes, stamps, referrals, and activity history to start fresh (Admin &amp; Staff logins stay safe).</p>
+        </div>
+        <button type="button" onclick="promptClearAllData()" ${state.busy ? 'disabled' : ''}
+          class="w-full py-3 rounded-2xl bg-rose-600 hover:bg-rose-700 text-white font-extrabold text-xs flex items-center justify-center gap-1.5 transition">
+          ${ICONS.trash}<span>Clear All Customer &amp; Activity Data</span>
+        </button>
       </div>
 
       <button onclick="handleSignOut()" class="w-full py-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-rose-700 font-extrabold text-sm flex items-center justify-center gap-2">
