@@ -3,7 +3,7 @@ service cloud.firestore {
   match /databases/{database}/documents {
 
     // =========================================================================
-    // Assumed Data Model (PDVR Gaming Loyalty, Referral & VR Community System)
+    // Assumed Data Model (PDVR Gaming Loyalty & Referral System)
     // =========================================================================
     //
     // Collection: config
@@ -24,10 +24,7 @@ service cloud.firestore {
     //   - id, ownerUid, name, nameLower, mobile, photo
     //   - stamps (0..8), bankedFreePlays (>= 0), freeReady (bool), freeRedeemed (>= 0), paidPlays (>= 0)
     //   - referredBy (string|null), referredByRewarded (bool), qualifiedReferrals (>= 0)
-    //   - cycleRefCount (0..3, optional), cycleRefClaimed (bool, optional)
-    //   - referralsList (list <= 500), recentHistory (list <= 60), unreadPopups (list <= 30)
-    //   - badges (list <= 30, optional), specialRewards (list <= 50, optional)
-    //   - weeklyStats (map, optional), monthlyStats (map, optional), challengesCompleted (int >= 0, optional)
+    //   - referralsList (list), recentHistory (list), unreadPopups (list)
     //   - joined, updatedAt
     //
     // Subcollection: customers/{memberId}/pendingReferrals/{refereeId}
@@ -45,40 +42,9 @@ service cloud.firestore {
     // Document ID: Transaction ID
     // Fields: id, customerId, customerName, type, delta, stampChange, bankedChange,
     //         staffId, staffName, time, dayKey, undone, undoneBy, undoReason, undoneAt,
-    //         qualifiedReferrerId, qualifiedBonusGranted, qualifiedCountedInCycle,
-    //         prevCycleRefCount, prevCycleRefClaimed, note,
-    //         gameName, score, beatGame, challengeId, requestId, rewardId (optional)
+    //         qualifiedReferrerId, note
     //
     // Collection: stats / "summary" & stats_daily / YYYY-MM-DD
-    //   - stats/summary includes optional totalChallengeBonuses (int >= 0)
-    //   - stats_daily/{dayKey} includes optional challengeBonuses (int >= 0)
-    //
-    // Collection: vrGames
-    // Document ID: gameId (string 1..60)
-    // Fields: id, name, category, active, sortOrder, createdAt, updatedAt
-    //
-    // Collection: challenges
-    // Document ID: challengeId (string 2..60)
-    // Fields: id, title, description, type, targetGame, targetCount, targetScore, requireBeat,
-    //         rewardType, rewardStamps, rewardLabel, startDate, endDate, active, requiresApproval,
-    //         createdBy, createdAt, updatedAt
-    //
-    // Collection: challengeProgress
-    // Document ID: progressId (string 6..90)
-    // Fields: id, challengeId, challengeTitle, memberId, ownerUid, memberName, type,
-    //         progressCount, targetCount, uniqueGames, bestScore, beatAchieved, qualifiedReferralIds,
-    //         proofNote, submittedScore, status, rewardGranted, rewardType, rewardLabel,
-    //         submittedAt, reviewedAt, reviewedBy, reviewNote, updatedAt
-    //
-    // Collection: communityProfiles (ZERO PII - no mobile, no photo, no PIN)
-    // Document ID: memberId (string 4..24)
-    // Fields: id, name, totalPaidPlays, totalStampsEarned, qualifiedReferrals, challengesCompleted,
-    //         badges, currentWeekKey, weeklyPlays, weeklyUniqueGames, weeklyUniqueGamesCount,
-    //         weeklyReferrals, currentMonthKey, monthlyPlays, monthlyReferrals, updatedAt
-    //
-    // Collection: processedRequests (Idempotency lock)
-    // Document ID: requestId (string 6..100)
-    // Fields: id, action, actorUid, targetMemberId, createdAt
     // =========================================================================
 
     function isAuthenticated() {
@@ -114,25 +80,6 @@ service cloud.firestore {
       return isAuthenticated() &&
         exists(/databases/$(database)/documents/customers/$(memberId)) &&
         get(/databases/$(database)/documents/customers/$(memberId)).data.ownerUid == request.auth.uid;
-    }
-
-    function isCustomerOwnerAfter(memberId) {
-      return isAuthenticated() &&
-        existsAfter(/databases/$(database)/documents/customers/$(memberId)) &&
-        getAfter(/databases/$(database)/documents/customers/$(memberId)).data.ownerUid == request.auth.uid;
-    }
-
-    function challengeExists(challengeId) {
-      return exists(/databases/$(database)/documents/challenges/$(challengeId));
-    }
-
-    function challengeData(challengeId) {
-      return get(/databases/$(database)/documents/challenges/$(challengeId)).data;
-    }
-
-    function challengeAutoApproves(challengeId) {
-      return challengeExists(challengeId) &&
-        challengeData(challengeId).requiresApproval == false;
     }
 
     function validStr(data, field, minLen, maxLen) {
@@ -184,7 +131,6 @@ service cloud.firestore {
           'referredBy', 'referredByRewarded', 'qualifiedReferrals',
           'cycleRefCount', 'cycleRefClaimed',
           'referralsList', 'recentHistory', 'unreadPopups',
-          'badges', 'specialRewards', 'weeklyStats', 'monthlyStats', 'challengesCompleted',
           'joined', 'updatedAt'
         ]) &&
         data.id == memberId &&
@@ -206,11 +152,6 @@ service cloud.firestore {
         data.referralsList is list && data.referralsList.size() <= 500 &&
         data.recentHistory is list && data.recentHistory.size() <= 60 &&
         data.unreadPopups is list && data.unreadPopups.size() <= 30 &&
-        (!('badges' in data) || (data.badges is list && data.badges.size() <= 30)) &&
-        (!('specialRewards' in data) || (data.specialRewards is list && data.specialRewards.size() <= 50)) &&
-        (!('weeklyStats' in data) || (data.weeklyStats is map && data.weeklyStats.size() <= 30)) &&
-        (!('monthlyStats' in data) || (data.monthlyStats is map && data.monthlyStats.size() <= 30)) &&
-        (!('challengesCompleted' in data) || validNonNegInt(data, 'challengesCompleted')) &&
         validStr(data, 'joined', 10, 40) &&
         validStr(data, 'updatedAt', 10, 40);
     }
@@ -226,13 +167,12 @@ service cloud.firestore {
           'stampChange', 'bankedChange', 'staffId', 'staffName',
           'time', 'dayKey', 'undone', 'undoneBy', 'undoReason', 'undoneAt',
           'qualifiedReferrerId', 'qualifiedBonusGranted', 'qualifiedCountedInCycle',
-          'prevCycleRefCount', 'prevCycleRefClaimed', 'note',
-          'gameName', 'score', 'beatGame', 'challengeId', 'requestId', 'rewardId'
+          'prevCycleRefCount', 'prevCycleRefClaimed', 'note'
         ]) &&
         data.id == txnId &&
         validStr(data, 'customerId', 4, 24) &&
         validStr(data, 'customerName', 1, 80) &&
-        data.type in ['PAID_PLAY', 'FREE_REDEEMED', 'REFERRAL_BONUS', 'CHALLENGE_BONUS', 'REWARD_REDEEMED', 'ADMIN_ADJUST', 'VOID'] &&
+        data.type in ['PAID_PLAY', 'FREE_REDEEMED', 'REFERRAL_BONUS', 'ADMIN_ADJUST', 'VOID'] &&
         validStr(data, 'delta', 1, 60) &&
         data.stampChange is int &&
         data.bankedChange is int &&
@@ -240,175 +180,28 @@ service cloud.firestore {
         validStr(data, 'staffName', 1, 60) &&
         validStr(data, 'time', 10, 40) &&
         validStr(data, 'dayKey', 10, 10) &&
-        data.undone is bool &&
-        (!('gameName' in data) || data.gameName == null || (data.gameName is string && data.gameName.size() <= 80)) &&
-        (!('score' in data) || data.score == null || (data.score is number && data.score >= 0)) &&
-        (!('beatGame' in data) || data.beatGame == null || data.beatGame is bool) &&
-        (!('challengeId' in data) || data.challengeId == null || (data.challengeId is string && data.challengeId.size() <= 60)) &&
-        (!('requestId' in data) || data.requestId == null || (data.requestId is string && data.requestId.size() <= 100)) &&
-        (!('rewardId' in data) || data.rewardId == null || (data.rewardId is string && data.rewardId.size() <= 80));
+        data.undone is bool;
     }
 
     function isValidStatsSummary(data) {
       return data.keys().hasAll(['totalMembers', 'totalPaidPlays', 'totalFreeRedeemed', 'totalReferralBonuses', 'updatedAt']) &&
-        data.keys().hasOnly(['totalMembers', 'totalPaidPlays', 'totalFreeRedeemed', 'totalReferralBonuses', 'totalChallengeBonuses', 'updatedAt']) &&
+        data.keys().hasOnly(['totalMembers', 'totalPaidPlays', 'totalFreeRedeemed', 'totalReferralBonuses', 'updatedAt']) &&
         validNonNegInt(data, 'totalMembers') &&
         validNonNegInt(data, 'totalPaidPlays') &&
         validNonNegInt(data, 'totalFreeRedeemed') &&
         validNonNegInt(data, 'totalReferralBonuses') &&
-        (!('totalChallengeBonuses' in data) || validNonNegInt(data, 'totalChallengeBonuses')) &&
         validStr(data, 'updatedAt', 10, 40);
     }
 
     function isValidDailyStats(data, dayKey) {
       return data.keys().hasAll(['dayKey', 'newSignups', 'paidPlays', 'freeRedeemed', 'referralBonuses', 'updatedAt']) &&
-        data.keys().hasOnly(['dayKey', 'newSignups', 'paidPlays', 'freeRedeemed', 'referralBonuses', 'challengeBonuses', 'updatedAt']) &&
+        data.keys().hasOnly(['dayKey', 'newSignups', 'paidPlays', 'freeRedeemed', 'referralBonuses', 'updatedAt']) &&
         data.dayKey == dayKey &&
         validNonNegInt(data, 'newSignups') &&
         validNonNegInt(data, 'paidPlays') &&
         validNonNegInt(data, 'freeRedeemed') &&
         validNonNegInt(data, 'referralBonuses') &&
-        (!('challengeBonuses' in data) || validNonNegInt(data, 'challengeBonuses')) &&
         validStr(data, 'updatedAt', 10, 40);
-    }
-
-    function isValidVrGame(data, gameId) {
-      return data.keys().hasAll(['id', 'name', 'category', 'active', 'sortOrder', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['id', 'name', 'category', 'active', 'sortOrder', 'createdAt', 'updatedAt']) &&
-        data.id == gameId &&
-        validStr(data, 'id', 1, 60) &&
-        validStr(data, 'name', 1, 80) &&
-        validStr(data, 'category', 0, 40) &&
-        data.active is bool &&
-        validNonNegInt(data, 'sortOrder') &&
-        validStr(data, 'createdAt', 10, 40) &&
-        validStr(data, 'updatedAt', 10, 40);
-    }
-
-    function isValidChallenge(data, challengeId) {
-      return data.keys().hasAll([
-          'id', 'title', 'description', 'type',
-          'targetGame', 'targetCount', 'targetScore', 'requireBeat',
-          'rewardType', 'rewardStamps', 'rewardLabel',
-          'startDate', 'endDate', 'active', 'requiresApproval',
-          'createdBy', 'createdAt', 'updatedAt'
-        ]) &&
-        data.keys().hasOnly([
-          'id', 'title', 'description', 'type',
-          'targetGame', 'targetCount', 'targetScore', 'requireBeat',
-          'rewardType', 'rewardStamps', 'rewardLabel',
-          'startDate', 'endDate', 'active', 'requiresApproval',
-          'createdBy', 'createdAt', 'updatedAt'
-        ]) &&
-        data.id == challengeId &&
-        validStr(data, 'id', 2, 60) &&
-        validStr(data, 'title', 2, 100) &&
-        validStr(data, 'description', 0, 300) &&
-        data.type in ['UNIQUE_GAMES', 'REFERRALS_WEEK', 'GAME_SCORE_OR_BEAT'] &&
-        (data.targetGame == null || (data.targetGame is string && data.targetGame.size() <= 80)) &&
-        data.targetCount is int && data.targetCount >= 1 && data.targetCount <= 100 &&
-        (data.targetScore == null || (data.targetScore is number && data.targetScore >= 0)) &&
-        data.requireBeat is bool &&
-        data.rewardType in ['STAMP', 'SPECIAL_REWARD'] &&
-        data.rewardStamps is int && data.rewardStamps >= 0 && data.rewardStamps <= 5 &&
-        validStr(data, 'rewardLabel', 1, 100) &&
-        validStr(data, 'startDate', 10, 40) &&
-        validStr(data, 'endDate', 10, 40) &&
-        data.active is bool &&
-        data.requiresApproval is bool &&
-        validStr(data, 'createdBy', 1, 60) &&
-        validStr(data, 'createdAt', 10, 40) &&
-        validStr(data, 'updatedAt', 10, 40);
-    }
-
-    function isValidChallengeProgress(data, progressId) {
-      return data.keys().hasAll([
-          'id', 'challengeId', 'challengeTitle', 'memberId', 'ownerUid', 'memberName',
-          'type', 'progressCount', 'targetCount', 'uniqueGames', 'bestScore', 'beatAchieved',
-          'qualifiedReferralIds', 'proofNote', 'submittedScore', 'status', 'rewardGranted',
-          'rewardType', 'rewardLabel', 'submittedAt', 'reviewedAt', 'reviewedBy',
-          'reviewNote', 'updatedAt'
-        ]) &&
-        data.keys().hasOnly([
-          'id', 'challengeId', 'challengeTitle', 'memberId', 'ownerUid', 'memberName',
-          'type', 'progressCount', 'targetCount', 'uniqueGames', 'bestScore', 'beatAchieved',
-          'qualifiedReferralIds', 'proofNote', 'submittedScore', 'status', 'rewardGranted',
-          'rewardType', 'rewardLabel', 'submittedAt', 'reviewedAt', 'reviewedBy',
-          'reviewNote', 'updatedAt'
-        ]) &&
-        data.id == progressId &&
-        validStr(data, 'id', 6, 90) &&
-        validStr(data, 'challengeId', 2, 60) &&
-        validStr(data, 'challengeTitle', 1, 100) &&
-        validStr(data, 'memberId', 4, 24) &&
-        (data.ownerUid == null || (data.ownerUid is string && data.ownerUid.size() <= 128)) &&
-        validStr(data, 'memberName', 1, 80) &&
-        data.type in ['UNIQUE_GAMES', 'REFERRALS_WEEK', 'GAME_SCORE_OR_BEAT'] &&
-        validNonNegInt(data, 'progressCount') &&
-        data.targetCount is int && data.targetCount >= 1 &&
-        data.uniqueGames is list && data.uniqueGames.size() <= 50 &&
-        (data.bestScore == null || (data.bestScore is number && data.bestScore >= 0)) &&
-        data.beatAchieved is bool &&
-        data.qualifiedReferralIds is list && data.qualifiedReferralIds.size() <= 50 &&
-        validStr(data, 'proofNote', 0, 200) &&
-        (data.submittedScore == null || (data.submittedScore is number && data.submittedScore >= 0)) &&
-        data.status in ['IN_PROGRESS', 'PENDING_APPROVAL', 'APPROVED', 'REJECTED'] &&
-        data.rewardGranted is bool &&
-        data.rewardType in ['STAMP', 'SPECIAL_REWARD'] &&
-        validStr(data, 'rewardLabel', 1, 100) &&
-        (data.submittedAt == null || (data.submittedAt is string && data.submittedAt.size() >= 10 && data.submittedAt.size() <= 40)) &&
-        (data.reviewedAt == null || (data.reviewedAt is string && data.reviewedAt.size() >= 10 && data.reviewedAt.size() <= 40)) &&
-        (data.reviewedBy == null || (data.reviewedBy is string && data.reviewedBy.size() >= 1 && data.reviewedBy.size() <= 60)) &&
-        (data.reviewNote == null || (data.reviewNote is string && data.reviewNote.size() <= 200)) &&
-        validStr(data, 'updatedAt', 10, 40);
-    }
-
-    function isValidCommunityProfile(data, memberId) {
-      return data.keys().hasAll([
-          'id', 'name', 'totalPaidPlays', 'totalStampsEarned',
-          'qualifiedReferrals', 'challengesCompleted', 'badges',
-          'currentWeekKey', 'weeklyPlays', 'weeklyUniqueGames',
-          'weeklyUniqueGamesCount', 'weeklyReferrals',
-          'currentMonthKey', 'monthlyPlays', 'monthlyReferrals',
-          'updatedAt'
-        ]) &&
-        data.keys().hasOnly([
-          'id', 'name', 'totalPaidPlays', 'totalStampsEarned',
-          'qualifiedReferrals', 'challengesCompleted', 'badges',
-          'currentWeekKey', 'weeklyPlays', 'weeklyUniqueGames',
-          'weeklyUniqueGamesCount', 'weeklyReferrals',
-          'currentMonthKey', 'monthlyPlays', 'monthlyReferrals',
-          'updatedAt'
-        ]) &&
-        data.id == memberId &&
-        validStr(data, 'id', 4, 24) &&
-        validStr(data, 'name', 1, 80) &&
-        validNonNegInt(data, 'totalPaidPlays') &&
-        validNonNegInt(data, 'totalStampsEarned') &&
-        validNonNegInt(data, 'qualifiedReferrals') &&
-        validNonNegInt(data, 'challengesCompleted') &&
-        data.badges is list && data.badges.size() <= 30 &&
-        validStr(data, 'currentWeekKey', 4, 20) &&
-        validNonNegInt(data, 'weeklyPlays') &&
-        data.weeklyUniqueGames is list && data.weeklyUniqueGames.size() <= 50 &&
-        validNonNegInt(data, 'weeklyUniqueGamesCount') &&
-        validNonNegInt(data, 'weeklyReferrals') &&
-        validStr(data, 'currentMonthKey', 6, 12) &&
-        validNonNegInt(data, 'monthlyPlays') &&
-        validNonNegInt(data, 'monthlyReferrals') &&
-        validStr(data, 'updatedAt', 10, 40);
-    }
-
-    function isValidProcessedRequest(data, requestId) {
-      return data.keys().hasAll(['id', 'action', 'actorUid', 'targetMemberId', 'createdAt']) &&
-        data.keys().hasOnly(['id', 'action', 'actorUid', 'targetMemberId', 'createdAt']) &&
-        data.id == requestId &&
-        validStr(data, 'id', 6, 100) &&
-        validStr(data, 'action', 2, 40) &&
-        data.actorUid == request.auth.uid &&
-        validStr(data, 'actorUid', 1, 128) &&
-        validStr(data, 'targetMemberId', 4, 24) &&
-        validStr(data, 'createdAt', 10, 40);
     }
 
     // =========================================================================
@@ -476,10 +269,7 @@ service cloud.firestore {
             request.resource.data.qualifiedReferrals == 0 &&
             request.resource.data.referredByRewarded == false &&
             (!('cycleRefCount' in request.resource.data) || request.resource.data.cycleRefCount == 0) &&
-            (!('cycleRefClaimed' in request.resource.data) || request.resource.data.cycleRefClaimed == false) &&
-            (!('challengesCompleted' in request.resource.data) || request.resource.data.challengesCompleted == 0) &&
-            (!('badges' in request.resource.data) || request.resource.data.badges.size() == 0) &&
-            (!('specialRewards' in request.resource.data) || request.resource.data.specialRewards.size() == 0)
+            (!('cycleRefClaimed' in request.resource.data) || request.resource.data.cycleRefClaimed == false)
           )
         );
 
@@ -551,8 +341,7 @@ service cloud.firestore {
           request.resource.data.totalMembers == 1 &&
           request.resource.data.totalPaidPlays == 0 &&
           request.resource.data.totalFreeRedeemed == 0 &&
-          request.resource.data.totalReferralBonuses == 0 &&
-          (!('totalChallengeBonuses' in request.resource.data) || request.resource.data.totalChallengeBonuses == 0)
+          request.resource.data.totalReferralBonuses == 0
         )
       );
       allow update: if isValidStatsSummary(request.resource.data) && (
@@ -575,8 +364,7 @@ service cloud.firestore {
           request.resource.data.newSignups == 1 &&
           request.resource.data.paidPlays == 0 &&
           request.resource.data.freeRedeemed == 0 &&
-          request.resource.data.referralBonuses == 0 &&
-          (!('challengeBonuses' in request.resource.data) || request.resource.data.challengeBonuses == 0)
+          request.resource.data.referralBonuses == 0
         )
       );
       allow update: if isValidDailyStats(request.resource.data, dayKey) && (
@@ -587,121 +375,6 @@ service cloud.firestore {
           request.resource.data.newSignups == resource.data.newSignups + 1
         )
       );
-      allow delete: if isAdmin();
-    }
-
-    // VR Game catalog (non-PII, readable by authenticated members/staff, admin-managed)
-    match /vrGames/{gameId} {
-      allow read: if isAuthenticated();
-      allow create: if isAdmin() && isValidVrGame(request.resource.data, gameId);
-      allow update: if isAdmin() &&
-        isValidVrGame(request.resource.data, gameId) &&
-        request.resource.data.createdAt == resource.data.createdAt;
-      allow delete: if isAdmin();
-    }
-
-    // Community challenges (non-PII, readable by authenticated members/staff, admin-managed)
-    match /challenges/{challengeId} {
-      allow read: if isAuthenticated();
-      allow create: if isAdmin() && isValidChallenge(request.resource.data, challengeId);
-      allow update: if isAdmin() &&
-        isValidChallenge(request.resource.data, challengeId) &&
-        request.resource.data.createdAt == resource.data.createdAt &&
-        request.resource.data.createdBy == resource.data.createdBy;
-      allow delete: if isAdmin();
-    }
-
-    // Per-member challenge progress & score proof submissions
-    match /challengeProgress/{progressId} {
-      allow read: if isStaffOrAdmin() ||
-        (isAuthenticated() && (resource.data.ownerUid == request.auth.uid || isCustomerOwner(resource.data.memberId)));
-
-      allow create: if isValidChallengeProgress(request.resource.data, progressId) && (
-        (
-          isStaffOrAdmin() && (
-            isAdmin() ||
-            (
-              (request.resource.data.rewardGranted == false && request.resource.data.status != 'APPROVED') ||
-              challengeAutoApproves(request.resource.data.challengeId)
-            )
-          )
-        ) ||
-        (
-          isCustomerOwner(request.resource.data.memberId) &&
-          (request.resource.data.ownerUid == null || request.resource.data.ownerUid == request.auth.uid) &&
-          request.resource.data.type == 'GAME_SCORE_OR_BEAT' &&
-          challengeExists(request.resource.data.challengeId) &&
-          challengeData(request.resource.data.challengeId).type == 'GAME_SCORE_OR_BEAT' &&
-          request.resource.data.status == 'PENDING_APPROVAL' &&
-          request.resource.data.rewardGranted == false &&
-          request.resource.data.reviewedAt == null &&
-          request.resource.data.reviewedBy == null
-        )
-      );
-
-      allow update: if isValidChallengeProgress(request.resource.data, progressId) &&
-        request.resource.data.id == resource.data.id &&
-        request.resource.data.challengeId == resource.data.challengeId &&
-        request.resource.data.memberId == resource.data.memberId && (
-        isAdmin() ||
-        (
-          isStaffOrAdmin() &&
-          resource.data.rewardGranted == false &&
-          (
-            (request.resource.data.rewardGranted == false && request.resource.data.status != 'APPROVED') ||
-            challengeAutoApproves(request.resource.data.challengeId)
-          )
-        ) ||
-        (
-          isCustomerOwner(resource.data.memberId) &&
-          resource.data.type == 'GAME_SCORE_OR_BEAT' &&
-          resource.data.rewardGranted == false &&
-          resource.data.status != 'APPROVED' &&
-          request.resource.data.status == 'PENDING_APPROVAL' &&
-          request.resource.data.rewardGranted == false &&
-          request.resource.data.reviewedAt == null &&
-          request.resource.data.reviewedBy == null &&
-          request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-            'proofNote', 'submittedScore', 'beatAchieved', 'status', 'submittedAt', 'updatedAt'
-          ])
-        )
-      );
-
-      allow delete: if isAdmin();
-    }
-
-    // Public/community leaderboard profiles (ZERO PII)
-    match /communityProfiles/{memberId} {
-      allow read: if isAuthenticated();
-
-      allow create: if isAuthenticated() &&
-        isValidCommunityProfile(request.resource.data, memberId) && (
-        isStaffOrAdmin() ||
-        (
-          (isCustomerOwner(memberId) || isCustomerOwnerAfter(memberId)) &&
-          request.resource.data.totalPaidPlays == 0 &&
-          request.resource.data.totalStampsEarned == 0 &&
-          request.resource.data.qualifiedReferrals == 0 &&
-          request.resource.data.challengesCompleted == 0 &&
-          request.resource.data.badges.size() == 0 &&
-          request.resource.data.weeklyPlays == 0 &&
-          request.resource.data.weeklyUniqueGames.size() == 0 &&
-          request.resource.data.weeklyUniqueGamesCount == 0 &&
-          request.resource.data.weeklyReferrals == 0 &&
-          request.resource.data.monthlyPlays == 0 &&
-          request.resource.data.monthlyReferrals == 0
-        )
-      );
-
-      allow update: if isStaffOrAdmin() && isValidCommunityProfile(request.resource.data, memberId);
-      allow delete: if isAdmin();
-    }
-
-    // Idempotency lock records for staff/admin transactional actions
-    match /processedRequests/{requestId} {
-      allow read: if isStaffOrAdmin();
-      allow create: if isStaffOrAdmin() && isValidProcessedRequest(request.resource.data, requestId);
-      allow update: if false;
       allow delete: if isAdmin();
     }
 
