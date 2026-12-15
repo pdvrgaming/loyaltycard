@@ -29,6 +29,17 @@ import {
   writeBatch,
   increment
 } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
+import {
+  setOfflineMeta,
+  getOfflineMeta,
+  saveCustomersToOfflineDirectory,
+  getAllOfflineDirectory,
+  deleteOfflineDirectoryCustomer,
+  findOfflineCustomerByIdOrMobile,
+  getOfflineQueue,
+  addOfflineQueueItem,
+  removeOfflineQueueItem
+} from './offline-store.js';
 
 // =========================================================================
 // 1. SVG ICON LIBRARY (Clean mobile-app icons — zero decorative emojis)
@@ -59,7 +70,8 @@ const ICONS = {
   search: `<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>`,
   gauge: `<svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 14l4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></svg>`,
   chevronDown: `<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>`,
-  gamepad: `<svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="6" y1="12" x2="10" y2="12"/><line x1="8" y1="10" x2="8" y2="14"/><line x1="15" y1="13" x2="15.01" y2="13"/><line x1="18" y1="11" x2="18.01" y2="11"/><rect x="2" y="6" width="20" height="12" rx="4"/></svg>`
+  gamepad: `<svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="6" y1="12" x2="10" y2="12"/><line x1="8" y1="10" x2="8" y2="14"/><line x1="15" y1="13" x2="15.01" y2="13"/><line x1="18" y1="11" x2="18.01" y2="11"/><rect x="2" y="6" width="20" height="12" rx="4"/></svg>`,
+  refresh: `<svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>`
 };
 
 // =========================================================================
@@ -496,9 +508,69 @@ const state = {
   adminStaffLoaded: false,
   adminTxnsLoaded: false,
 
+  // Offline & Sync Queue state
+  isOffline: typeof navigator !== 'undefined' ? !navigator.onLine : false,
+  offlineQueue: [],
+  offlineDirCount: 0,
+  lastOfflineSyncAt: null,
+  offlineSyncing: false,
+
   // Busy lock
   busy: false
 };
+
+function isNetworkOrOfflineError(err) {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) return true;
+  const code = String(err?.code || '').toLowerCase();
+  const msg = String(err?.message || '').toLowerCase();
+  return (
+    code.includes('network-request-failed') ||
+    code.includes('unavailable') ||
+    code.includes('deadline-exceeded') ||
+    msg.includes('offline') ||
+    msg.includes('network') ||
+    msg.includes('failed to fetch') ||
+    msg.includes('timeout')
+  );
+}
+
+function readWithTimeout(promise, ms = 3500) {
+  let timer = null;
+  return Promise.race([
+    promise.finally(() => clearTimeout(timer)),
+    new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error('Network read timeout')), ms);
+    })
+  ]);
+}
+
+async function refreshOfflineMetaState() {
+  try {
+    const [queue, dir, lastSync] = await Promise.all([
+      getOfflineQueue(),
+      getAllOfflineDirectory(),
+      getOfflineMeta('lastOfflineSyncAt')
+    ]);
+    state.offlineQueue = queue;
+    state.offlineDirCount = dir.length;
+    state.lastOfflineSyncAt = lastSync;
+  } catch { }
+}
+
+refreshOfflineMetaState().then(() => render());
+
+window.addEventListener('offline', () => {
+  state.isOffline = true;
+  render();
+});
+
+window.addEventListener('online', () => {
+  state.isOffline = false;
+  render();
+  if ((state.role === 'STAFF' || state.role === 'ADMIN') && state.staffProfile && state.offlineQueue.length > 0) {
+    window.syncOfflineQueue?.(true);
+  }
+});
 
 let html5QrScanner = null;
 let deferredInstallPrompt = null;
@@ -515,7 +587,7 @@ if ('serviceWorker' in navigator) {
     }
   });
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('./sw.js?v=10', { updateViaCache: 'none' }).then(reg => {
+    navigator.serviceWorker.register('./sw.js?v=12', { updateViaCache: 'none' }).then(reg => {
       reg.update().catch(() => { });
     }).catch(() => { });
   });
@@ -673,27 +745,64 @@ async function checkSetupFlag() {
   }
 }
 
+async function hydrateOfflineSession() {
+  if (state.role === 'CUSTOMER') {
+    const cachedCust = await getOfflineMeta('cached_customer_pass');
+    if (cachedCust && (!state.customerPassId || cachedCust.id === state.customerPassId)) {
+      state.activeCustomer = cachedCust;
+      state.customerPassId = cachedCust.id;
+      if (state.customerTab === 'REGISTER') state.customerTab = 'CARD';
+      syncMenuSelectionWithCustomer(cachedCust);
+      return true;
+    }
+    return false;
+  }
+  const cachedStaff = await getOfflineMeta('cached_staff_profile');
+  if (cachedStaff && cachedStaff.active && (state.role !== 'ADMIN' || cachedStaff.role === 'admin')) {
+    state.staffProfile = cachedStaff;
+    return true;
+  }
+  return false;
+}
+
 async function loadStaffProfile(user) {
   if (!user || user.isAnonymous || (user.email && user.email.endsWith('@customer.pdvr.local'))) {
     state.staffProfile = null;
     return null;
   }
+  if (!navigator.onLine || state.isOffline) {
+    const cached = await getOfflineMeta('cached_staff_profile');
+    if (cached && cached.uid === user.uid && cached.active) {
+      state.staffProfile = cached;
+      return cached;
+    }
+  }
   try {
-    const snap = await trackedGetDoc(doc(db, 'staffUsers', user.uid));
+    const snap = await readWithTimeout(trackedGetDoc(doc(db, 'staffUsers', user.uid)), 4000);
     if (!snap.exists()) {
       state.staffProfile = null;
+      await setOfflineMeta('cached_staff_profile', null);
       return null;
     }
     const data = snap.data();
     if (!data.active) {
       await signOut(auth);
       state.staffProfile = null;
+      await setOfflineMeta('cached_staff_profile', null);
       showToast('error', 'Account Disabled', 'This account has been deactivated by Admin.');
       return null;
     }
     state.staffProfile = data;
+    await setOfflineMeta('cached_staff_profile', data);
     return data;
-  } catch {
+  } catch (err) {
+    if (isNetworkOrOfflineError(err)) {
+      const cached = await getOfflineMeta('cached_staff_profile');
+      if (cached && cached.uid === user.uid && cached.active) {
+        state.staffProfile = cached;
+        return cached;
+      }
+    }
     state.staffProfile = null;
     return null;
   }
@@ -702,15 +811,29 @@ async function loadStaffProfile(user) {
 if (auth) {
   onAuthStateChanged(auth, async (user) => {
     if (!user) {
+      if (!navigator.onLine) {
+        state.isOffline = true;
+        state.authError = '';
+        await hydrateOfflineSession();
+        state.authReady = true;
+        render();
+        return;
+      }
       // Maintain anonymous auth session for customer rules & setup check
       try {
         state.authError = '';
         await signInAnonymously(auth);
       } catch (err) {
-        const msg = String(err?.message || err?.code || '');
-        state.authError = msg.includes('referer') || msg.includes('403')
-          ? 'Firebase blocked this URL (403). Check Google Cloud API key Website Restrictions (add this domain) and ensure Anonymous + Email/Password are enabled in Firebase Authentication.'
-          : `Firebase Auth error: ${msg}`;
+        if (isNetworkOrOfflineError(err)) {
+          state.isOffline = true;
+          state.authError = '';
+          await hydrateOfflineSession();
+        } else {
+          const msg = String(err?.message || err?.code || '');
+          state.authError = msg.includes('referer') || msg.includes('403')
+            ? 'Firebase blocked this URL (403). Check Google Cloud API key Website Restrictions (add this domain) and ensure Anonymous + Email/Password are enabled in Firebase Authentication.'
+            : `Firebase Auth error: ${msg}`;
+        }
         state.authReady = true;
         render();
       }
@@ -725,7 +848,7 @@ if (auth) {
     state.authError = '';
     state.authUser = user;
     // Skip config/setup read for customers (saves 1 Firestore read per customer visit)
-    if (state.role === 'ADMIN') {
+    if (state.role === 'ADMIN' && navigator.onLine && !state.isOffline) {
       await checkSetupFlag();
     }
     await loadStaffProfile(user);
@@ -735,12 +858,20 @@ if (auth) {
       if (isCustomerSession) {
         if (!state.customerPassId) {
           try {
-            const mapSnap = await trackedGetDoc(doc(db, 'customerUidMap', user.uid));
+            const mapSnap = await readWithTimeout(trackedGetDoc(doc(db, 'customerUidMap', user.uid)), 3500);
             if (mapSnap.exists()) state.customerPassId = mapSnap.data().memberId;
           } catch { }
         }
+        if (!state.customerPassId) {
+          const cachedCust = await getOfflineMeta('cached_customer_pass');
+          if (cachedCust && (!cachedCust.ownerUid || cachedCust.ownerUid === user.uid)) {
+            state.customerPassId = cachedCust.id;
+          }
+        }
         if (state.customerPassId) {
           subscribeToCustomerCard(state.customerPassId);
+        } else {
+          await hydrateOfflineSession();
         }
       } else {
         // Anonymous visitor cannot read any customer card until signed in with Mobile + PIN
@@ -853,6 +984,7 @@ window.handleSignOut = async () => {
   state.adminMembersLoaded = false;
   state.adminStaffLoaded = false;
   state.adminTxnsLoaded = false;
+  await setOfflineMeta('cached_staff_profile', null);
   try { await signOut(auth); } catch { }
   render();
 };
@@ -867,12 +999,22 @@ function subscribeToCustomerCard(memberId) {
     state.customerUnsub();
     state.customerUnsub = null;
   }
+  if (!state.activeCustomer) {
+    getOfflineMeta('cached_customer_pass').then((cached) => {
+      if (cached && cached.id === memberId && !state.activeCustomer) {
+        state.activeCustomer = cached;
+        syncMenuSelectionWithCustomer(cached);
+        render();
+      }
+    }).catch(() => { });
+  }
   const ref = doc(db, 'customers', memberId);
   state.customerUnsub = onSnapshot(ref, (snap) => {
     trackFirebaseOps(1, 0);
     if (snap.exists()) {
       state.activeCustomer = snap.data();
       syncMenuSelectionWithCustomer(state.activeCustomer);
+      setOfflineMeta('cached_customer_pass', state.activeCustomer);
       try { localStorage.setItem('pdvr_last_member_id', memberId); } catch { }
       render();
       checkAndShowUnreadPopups();
@@ -884,6 +1026,7 @@ function subscribeToCustomerCard(memberId) {
     if (err?.code === 'permission-denied') {
       state.activeCustomer = null;
       state.customerPassId = '';
+      setOfflineMeta('cached_customer_pass', null);
       try { localStorage.removeItem('pdvr_last_member_id'); } catch { }
       showToast('error', 'Access Denied', 'Sign in with your Mobile Number and 4-digit Pass PIN to view this card.');
       render();
@@ -981,6 +1124,193 @@ async function findCustomerByIdOrMobile(rawQuery) {
   return null;
 }
 
+async function createCustomerAuthAndRecord({ name, mobile, pin, photo, referrerId, isSelfRegister, nowIso, dayKey }) {
+  const custEmail = toInternalEmail(mobile, 'customer');
+  let ownerUid = '';
+  try {
+    if (isSelfRegister) {
+      const cred = await createUserWithEmailAndPassword(auth, custEmail, toInternalPin(pin));
+      ownerUid = cred.user.uid;
+    } else {
+      const cred = await createUserWithEmailAndPassword(secondaryAuth, custEmail, toInternalPin(pin));
+      ownerUid = cred.user.uid;
+      await signOut(secondaryAuth);
+    }
+  } catch (authErr) {
+    if (authErr?.code === 'auth/email-already-in-use') {
+      let recoveredOrphanUid = '';
+      if (isSelfRegister) {
+        try {
+          const existingCred = await signInWithEmailAndPassword(auth, custEmail, toInternalPin(pin));
+          const mapSnap = await trackedGetDoc(doc(db, 'customerUidMap', existingCred.user.uid));
+          if (!mapSnap.exists()) {
+            recoveredOrphanUid = existingCred.user.uid;
+          }
+        } catch { }
+      }
+      if (recoveredOrphanUid) {
+        ownerUid = recoveredOrphanUid;
+      } else {
+        const duplicateErr = new Error('ALREADY_REGISTERED');
+        duplicateErr.code = 'pdvr/already-registered';
+        throw duplicateErr;
+      }
+    } else {
+      throw authErr;
+    }
+  }
+
+  let createdId = '';
+  let createdCustomer = null;
+
+  await runTransaction(db, async (tx) => {
+    const counterRef = doc(db, 'counters', 'main');
+    const counterSnap = await tx.get(counterRef);
+    const nextNum = counterSnap.exists() ? Number(counterSnap.data().nextMemberNumber) : 1001;
+    createdId = `PDVR-${nextNum}`;
+
+    createdCustomer = {
+      id: createdId,
+      ownerUid,
+      name,
+      nameLower: name.toLowerCase(),
+      mobile,
+      photo,
+      stamps: 0,
+      bankedFreePlays: 0,
+      freeReady: false,
+      freeRedeemed: 0,
+      paidPlays: 0,
+      referredBy: referrerId,
+      referredByRewarded: false,
+      qualifiedReferrals: 0,
+      cycleRefCount: 0,
+      cycleRefClaimed: false,
+      referralsList: [],
+      recentHistory: [],
+      unreadPopups: isSelfRegister ? [{
+        id: 'POP-WELCOME',
+        iconType: 'gift',
+        badge: 'PASS READY',
+        title: `Welcome, ${name}`,
+        message: `Your Member ID is ${createdId}. Show your QR code at the VR counter after every paid play to collect stamps.`,
+        createdAt: nowIso
+      }] : [],
+      joined: nowIso,
+      updatedAt: nowIso
+    };
+
+    if (counterSnap.exists()) {
+      tx.update(counterRef, { nextMemberNumber: nextNum + 1 });
+    } else {
+      tx.set(counterRef, { nextMemberNumber: nextNum + 1 });
+    }
+
+    tx.set(doc(db, 'customers', createdId), createdCustomer);
+    tx.set(doc(db, 'customerUidMap', ownerUid), {
+      uid: ownerUid,
+      memberId: createdId,
+      createdAt: nowIso
+    });
+    tx.set(doc(db, 'referralCodes', createdId), {
+      id: createdId,
+      active: true
+    });
+
+    if (referrerId) {
+      tx.set(doc(db, 'customers', referrerId, 'pendingReferrals', createdId), {
+        refereeId: createdId,
+        refereeName: name,
+        status: 'PENDING',
+        joinedAt: nowIso
+      });
+    }
+
+    tx.set(doc(db, 'stats', 'summary'), {
+      totalMembers: increment(1),
+      totalPaidPlays: increment(0),
+      totalFreeRedeemed: increment(0),
+      totalReferralBonuses: increment(0),
+      updatedAt: nowIso
+    }, { merge: true });
+
+    tx.set(doc(db, 'stats_daily', dayKey), {
+      dayKey,
+      newSignups: increment(1),
+      paidPlays: increment(0),
+      freeRedeemed: increment(0),
+      referralBonuses: increment(0),
+      updatedAt: nowIso
+    }, { merge: true });
+  });
+
+  await saveCustomersToOfflineDirectory([createdCustomer], false);
+  await refreshOfflineMetaState();
+  return { createdId, createdCustomer };
+}
+
+async function queueOfflineWalkInRegistration({ name, mobile, pin, photo, refClean, nowIso }) {
+  const existingLocal = await findOfflineCustomerByIdOrMobile(mobile);
+  if (existingLocal) {
+    showToast('error', 'Already Cached', `${existingLocal.name} (${existingLocal.id}) already uses this mobile number.`);
+    return false;
+  }
+
+  const tempId = 'OFFLINE-' + Date.now().toString().slice(-6);
+  const offlineCustomer = {
+    id: tempId,
+    ownerUid: '',
+    name,
+    nameLower: name.toLowerCase(),
+    mobile,
+    photo,
+    stamps: 0,
+    bankedFreePlays: 0,
+    freeReady: false,
+    freeRedeemed: 0,
+    paidPlays: 0,
+    referredBy: refClean || null,
+    referredByRewarded: false,
+    qualifiedReferrals: 0,
+    cycleRefCount: 0,
+    cycleRefClaimed: false,
+    referralsList: [],
+    recentHistory: [],
+    unreadPopups: [],
+    joined: nowIso,
+    updatedAt: nowIso,
+    isOfflineTemp: true
+  };
+
+  await saveCustomersToOfflineDirectory([offlineCustomer], false);
+  await addOfflineQueueItem({
+    queueId: 'Q-REG-' + Date.now() + '-' + Math.random().toString(36).slice(2, 5),
+    type: 'REGISTER_OFFLINE',
+    tempId,
+    name,
+    mobile,
+    pin,
+    photo,
+    referrerRaw: refClean || '',
+    staffId: state.staffProfile.staffId,
+    staffName: state.staffProfile.displayName,
+    createdAt: nowIso,
+    dayKey: getDayKey(),
+    createdAtMs: Date.now()
+  });
+
+  await refreshOfflineMetaState();
+  state.regPhoto = '';
+  state.regRefCode = '';
+  state.staffTab = 'SCAN';
+  const preview = computeOfflineMemberPreview(offlineCustomer, state.offlineQueue);
+  state.scannedCustomer = preview;
+  state.verifiedToken = null;
+  state.rejected = false;
+  showToast('success', 'Offline Player Saved', `${name} (${tempId}) cached offline. Will sync when online.`);
+  return true;
+}
+
 window.submitRegistration = async (e, isSelfRegister) => {
   e.preventDefault();
   if (!db || state.busy) return;
@@ -996,18 +1326,30 @@ window.submitRegistration = async (e, isSelfRegister) => {
   if (pin.length < 4) return showToast('error', 'PIN Required', 'Choose a 4-digit Pass PIN (minimum 4 characters).');
   if (!state.regPhoto) return showToast('error', 'Photo Required', 'Capture a selfie or upload a photo first.');
 
+  if (isSelfRegister && (!navigator.onLine || state.isOffline)) {
+    return showToast('error', 'Internet Required', 'Connect to internet to create a new pass, or ask booth staff to register you.');
+  }
+
   state.busy = true;
   render();
 
+  const nowIso = new Date().toISOString();
+  const dayKey = getDayKey();
+
   try {
+    if (!isSelfRegister && state.staffProfile && (!navigator.onLine || state.isOffline)) {
+      await queueOfflineWalkInRegistration({ name, mobile, pin, photo: state.regPhoto, refClean, nowIso });
+      return;
+    }
+
     // 1. Resolve optional referrer safely via public referralCodes (zero personal data exposed)
     let referrerId = null;
     if (refClean) {
       if (refClean.startsWith('PDVR-')) {
-        const refCodeSnap = await trackedGetDoc(doc(db, 'referralCodes', refClean));
+        const refCodeSnap = await readWithTimeout(trackedGetDoc(doc(db, 'referralCodes', refClean)), 3500);
         if (refCodeSnap.exists()) referrerId = refClean;
       } else if (state.staffProfile) {
-        const refCust = await findCustomerByIdOrMobile(refClean);
+        const refCust = await readWithTimeout(findCustomerByIdOrMobile(refClean), 3500);
         if (refCust) referrerId = refCust.id;
       }
       if (!referrerId) {
@@ -1016,131 +1358,15 @@ window.submitRegistration = async (e, isSelfRegister) => {
       }
     }
 
-    // 2. Create Customer Auth account (Mobile + Pass PIN) for database-enforced card ownership
-    const custEmail = toInternalEmail(mobile, 'customer');
-    let ownerUid = '';
-    try {
-      if (isSelfRegister) {
-        const cred = await createUserWithEmailAndPassword(auth, custEmail, toInternalPin(pin));
-        ownerUid = cred.user.uid;
-      } else {
-        const cred = await createUserWithEmailAndPassword(secondaryAuth, custEmail, toInternalPin(pin));
-        ownerUid = cred.user.uid;
-        await signOut(secondaryAuth);
-      }
-    } catch (authErr) {
-      if (authErr?.code === 'auth/email-already-in-use') {
-        // If Admin previously deleted this member from Firestore, allow re-registering when the owner verifies their original PIN
-        let recoveredOrphanUid = '';
-        if (isSelfRegister) {
-          try {
-            const existingCred = await signInWithEmailAndPassword(auth, custEmail, toInternalPin(pin));
-            const mapSnap = await trackedGetDoc(doc(db, 'customerUidMap', existingCred.user.uid));
-            if (!mapSnap.exists()) {
-              recoveredOrphanUid = existingCred.user.uid;
-            }
-          } catch { }
-        }
-        if (recoveredOrphanUid) {
-          ownerUid = recoveredOrphanUid;
-        } else {
-          if (isSelfRegister) {
-            state.customerTab = 'CARD';
-            showToast('info', 'Number Already Registered', 'Sign in under My Card using your Mobile Number and 4-digit PIN.');
-          } else {
-            showToast('error', 'Already Registered', 'A pass already exists for this mobile number (or deleted user must self-register with original PIN).');
-          }
-          return;
-        }
-      } else {
-        throw authErr;
-      }
-    }
-
-    // 3. Atomic transaction for Member ID + Customer + UID Map + Referral Code + Daily Stats
-    const nowIso = new Date().toISOString();
-    const dayKey = getDayKey();
-    let createdId = '';
-
-    await runTransaction(db, async (tx) => {
-      const counterRef = doc(db, 'counters', 'main');
-      const counterSnap = await tx.get(counterRef);
-      const nextNum = counterSnap.exists() ? Number(counterSnap.data().nextMemberNumber) : 1001;
-      createdId = `PDVR-${nextNum}`;
-
-      const newCustomer = {
-        id: createdId,
-        ownerUid,
-        name,
-        nameLower: name.toLowerCase(),
-        mobile,
-        photo: state.regPhoto,
-        stamps: 0,
-        bankedFreePlays: 0,
-        freeReady: false,
-        freeRedeemed: 0,
-        paidPlays: 0,
-        referredBy: referrerId,
-        referredByRewarded: false,
-        qualifiedReferrals: 0,
-        cycleRefCount: 0,
-        cycleRefClaimed: false,
-        referralsList: [],
-        recentHistory: [],
-        unreadPopups: isSelfRegister ? [{
-          id: 'POP-WELCOME',
-          iconType: 'gift',
-          badge: 'PASS READY',
-          title: `Welcome, ${name}`,
-          message: `Your Member ID is ${createdId}. Show your QR code at the VR counter after every paid play to collect stamps.`,
-          createdAt: nowIso
-        }] : [],
-        joined: nowIso,
-        updatedAt: nowIso
-      };
-
-      if (counterSnap.exists()) {
-        tx.update(counterRef, { nextMemberNumber: nextNum + 1 });
-      } else {
-        tx.set(counterRef, { nextMemberNumber: nextNum + 1 });
-      }
-
-      tx.set(doc(db, 'customers', createdId), newCustomer);
-      tx.set(doc(db, 'customerUidMap', ownerUid), {
-        uid: ownerUid,
-        memberId: createdId,
-        createdAt: nowIso
-      });
-      tx.set(doc(db, 'referralCodes', createdId), {
-        id: createdId,
-        active: true
-      });
-
-      if (referrerId) {
-        tx.set(doc(db, 'customers', referrerId, 'pendingReferrals', createdId), {
-          refereeId: createdId,
-          refereeName: name,
-          status: 'PENDING',
-          joinedAt: nowIso
-        });
-      }
-
-      tx.set(doc(db, 'stats', 'summary'), {
-        totalMembers: increment(1),
-        totalPaidPlays: increment(0),
-        totalFreeRedeemed: increment(0),
-        totalReferralBonuses: increment(0),
-        updatedAt: nowIso
-      }, { merge: true });
-
-      tx.set(doc(db, 'stats_daily', dayKey), {
-        dayKey,
-        newSignups: increment(1),
-        paidPlays: increment(0),
-        freeRedeemed: increment(0),
-        referralBonuses: increment(0),
-        updatedAt: nowIso
-      }, { merge: true });
+    const { createdId } = await createCustomerAuthAndRecord({
+      name,
+      mobile,
+      pin,
+      photo: state.regPhoto,
+      referrerId,
+      isSelfRegister,
+      nowIso,
+      dayKey
     });
 
     state.regPhoto = '';
@@ -1165,7 +1391,19 @@ window.submitRegistration = async (e, isSelfRegister) => {
       showToast('success', 'Player Registered', `${name} (${createdId}) created and ready to verify.`);
     }
   } catch (err) {
-    showToast('error', 'Registration Failed', err.message || 'Please try again.');
+    if (err?.code === 'pdvr/already-registered') {
+      if (isSelfRegister) {
+        state.customerTab = 'CARD';
+        showToast('info', 'Number Already Registered', 'Sign in under My Card using your Mobile Number and 4-digit PIN.');
+      } else {
+        showToast('error', 'Already Registered', 'A pass already exists for this mobile number (or deleted user must self-register with original PIN).');
+      }
+    } else if (!isSelfRegister && state.staffProfile && isNetworkOrOfflineError(err)) {
+      state.isOffline = true;
+      await queueOfflineWalkInRegistration({ name, mobile, pin, photo: state.regPhoto, refClean, nowIso });
+    } else {
+      showToast('error', 'Registration Failed', err.message || 'Please try again.');
+    }
   } finally {
     state.busy = false;
     render();
@@ -1175,6 +1413,9 @@ window.submitRegistration = async (e, isSelfRegister) => {
 window.customerSignIn = async (e) => {
   e.preventDefault();
   if (!db || !auth || state.busy) return;
+  if (!navigator.onLine || state.isOffline) {
+    return showToast('error', 'Internet Required', 'Connect to internet to sign in on a new device. Already-signed-in cards work offline.');
+  }
   const mobile = document.getElementById('cust-login-mobile').value.replace(/\D/g, '');
   const pin = document.getElementById('cust-login-pin').value.trim();
   if (mobile.length < 10) return showToast('error', 'Invalid Mobile', 'Enter your registered 10-digit mobile number.');
@@ -1195,8 +1436,13 @@ window.customerSignIn = async (e) => {
     state.pendingReferralsLoadedFor = '';
     safeReplaceUrl(`member=${memberId}`);
     subscribeToCustomerCard(memberId);
-  } catch {
-    showToast('error', 'Sign In Failed', 'Incorrect Mobile Number or Pass PIN.');
+  } catch (err) {
+    if (isNetworkOrOfflineError(err)) {
+      state.isOffline = true;
+      showToast('error', 'Network Unavailable', 'Signal too weak to verify login. Please try again when connected.');
+    } else {
+      showToast('error', 'Sign In Failed', 'Incorrect Mobile Number or Pass PIN.');
+    }
   } finally {
     state.busy = false;
     render();
@@ -1214,6 +1460,7 @@ window.switchCustomerPass = async () => {
   state.pendingReferralsLoadedFor = '';
   state.selectedMenuIds = [];
   saveMenuSelection([], null);
+  await setOfflineMeta('cached_customer_pass', null);
   try { localStorage.removeItem('pdvr_last_member_id'); } catch { }
   try { await signOut(auth); } catch { }
   safeReplaceUrl('');
@@ -1221,8 +1468,65 @@ window.switchCustomerPass = async () => {
 };
 
 // =========================================================================
-// 11. STAFF ACTIONS (Lookup, Verify, Stamp + Referral Qualification, Redeem, Undo)
+// 11. STAFF ACTIONS (Lookup, Verify, Stamp + Referral Qualification, Redeem, Offline Sync)
 // =========================================================================
+function computeOfflineMemberPreview(baseCust, queue = state.offlineQueue) {
+  if (!baseCust) return null;
+  const pendingForMember = (queue || []).filter(
+    (q) => q.customerId === baseCust.id && (q.type === 'PAID_PLAY' || q.type === 'FREE_REDEEMED')
+  );
+  if (pendingForMember.length === 0 && !baseCust.isOfflineTemp) return baseCust;
+
+  let stamps = Number(baseCust.stamps || 0);
+  let bankedFreePlays = Number(baseCust.bankedFreePlays || 0);
+  let paidPlays = Number(baseCust.paidPlays || 0);
+  let freeRedeemed = Number(baseCust.freeRedeemed || 0);
+  const extraHistory = [];
+
+  for (const q of pendingForMember) {
+    if (q.type === 'PAID_PLAY') {
+      const next = applyStampsToAccount(stamps, bankedFreePlays, 1);
+      stamps = next.stamps;
+      bankedFreePlays = next.bankedFreePlays;
+      paidPlays += 1;
+      extraHistory.unshift({
+        id: q.txnId || q.queueId,
+        type: 'PAID_PLAY',
+        delta: '+1 Stamp (Pending Sync)',
+        stampsAfter: stamps,
+        staffId: q.staffId,
+        staffName: q.staffName,
+        time: q.createdAt,
+        note: 'Pending offline sync'
+      });
+    } else if (q.type === 'FREE_REDEEMED' && bankedFreePlays > 0) {
+      bankedFreePlays -= 1;
+      freeRedeemed += 1;
+      extraHistory.unshift({
+        id: q.txnId || q.queueId,
+        type: 'FREE_REDEEMED',
+        delta: '1 Free Play Used (Pending Sync)',
+        stampsAfter: stamps,
+        staffId: q.staffId,
+        staffName: q.staffName,
+        time: q.createdAt,
+        note: 'Pending offline sync'
+      });
+    }
+  }
+
+  return {
+    ...baseCust,
+    stamps,
+    bankedFreePlays,
+    freeReady: bankedFreePlays > 0,
+    paidPlays,
+    freeRedeemed,
+    recentHistory: [...extraHistory, ...(baseCust.recentHistory || [])].slice(0, 40),
+    pendingOfflineCount: pendingForMember.length + (baseCust.isOfflineTemp ? 1 : 0)
+  };
+}
+
 window.lookupCustomerForStaff = async (overrideQuery, bypassCache = false) => {
   if (!db || state.busy) return;
   const qVal = overrideQuery || document.getElementById('staff-search-input')?.value || '';
@@ -1230,7 +1534,7 @@ window.lookupCustomerForStaff = async (overrideQuery, bypassCache = false) => {
 
   const cacheKey = normalizeMemberOrMobile(qVal);
   if (!bypassCache && cacheKey && state.staffLookupCache[cacheKey]) {
-    state.scannedCustomer = state.staffLookupCache[cacheKey];
+    state.scannedCustomer = computeOfflineMemberPreview(state.staffLookupCache[cacheKey]);
     state.verifiedToken = null;
     state.rejected = false;
     render();
@@ -1240,18 +1544,51 @@ window.lookupCustomerForStaff = async (overrideQuery, bypassCache = false) => {
   state.busy = true;
   render();
   try {
-    const found = await findCustomerByIdOrMobile(qVal);
+    let found = null;
+    let usedOfflineFallback = false;
+
+    if (navigator.onLine && !state.isOffline && !cacheKey.startsWith('OFFLINE-')) {
+      try {
+        found = await readWithTimeout(findCustomerByIdOrMobile(qVal), 3500);
+        if (found) {
+          await saveCustomersToOfflineDirectory([found], false);
+          await refreshOfflineMetaState();
+        }
+      } catch (err) {
+        if (isNetworkOrOfflineError(err)) {
+          usedOfflineFallback = true;
+        } else {
+          throw err;
+        }
+      }
+    } else {
+      usedOfflineFallback = true;
+    }
+
+    if (!found && usedOfflineFallback) {
+      found = await findOfflineCustomerByIdOrMobile(qVal);
+    }
+
     if (!found) {
       state.scannedCustomer = null;
       state.verifiedToken = null;
       state.rejected = false;
-      showToast('error', 'Not Found', `No member matches "${qVal.trim()}".`);
+      showToast(
+        'error',
+        usedOfflineFallback ? 'Not in Offline Cache' : 'Not Found',
+        usedOfflineFallback
+          ? `No cached player matches "${qVal.trim()}". Tap Sync Cache when online.`
+          : `No member matches "${qVal.trim()}".`
+      );
     } else {
       state.staffLookupCache[found.id] = found;
       if (found.mobile) state.staffLookupCache[found.mobile] = found;
-      state.scannedCustomer = found;
+      state.scannedCustomer = computeOfflineMemberPreview(found);
       state.verifiedToken = null;
       state.rejected = false;
+      if (usedOfflineFallback) {
+        showToast('info', 'Loaded from Offline Cache', `${found.name} loaded cleanly offline.`);
+      }
     }
   } catch (err) {
     showToast('error', 'Search Error', err.message);
@@ -1289,6 +1626,282 @@ function applyStampsToAccount(stamps, bankedFreePlays, deltaStamps) {
   };
 }
 
+async function executePaidPlayTransaction(custId, staff, nowIso, dayKey, txnId) {
+  let updatedCustomerSnapshot = null;
+  let createdMainTxn = null;
+  let bonusGrantedToReferrer = false;
+  let bonusInfo = '';
+
+  await runTransaction(db, async (tx) => {
+    const custRef = doc(db, 'customers', custId);
+    const custSnap = await tx.get(custRef);
+    if (!custSnap.exists()) throw new Error('Customer record no longer exists.');
+    const cust = custSnap.data();
+
+    let referrerRef = null;
+    let referrer = null;
+    if (cust.referredBy && !cust.referredByRewarded) {
+      referrerRef = doc(db, 'customers', cust.referredBy);
+      const refSnap = await tx.get(referrerRef);
+      if (refSnap.exists()) referrer = refSnap.data();
+    }
+
+    const nextCounters = applyStampsToAccount(cust.stamps || 0, cust.bankedFreePlays || 0, 1);
+    const stampChange = nextCounters.stamps - (cust.stamps || 0);
+    const bankedChange = nextCounters.bankedFreePlays - (cust.bankedFreePlays || 0);
+
+    const prevCustCycleCount = Number(cust.cycleRefCount || 0);
+    const prevCustCycleClaimed = Boolean(cust.cycleRefClaimed);
+    const nextCustCycleCount = bankedChange > 0 ? 0 : prevCustCycleCount;
+    const nextCustCycleClaimed = bankedChange > 0 ? false : prevCustCycleClaimed;
+
+    const customerPopups = [...(cust.unreadPopups || [])];
+    if (bankedChange > 0) {
+      customerPopups.push({
+        id: 'POP-' + Date.now(),
+        iconType: 'gift',
+        badge: 'FREE PLAY UNLOCKED',
+        title: '10th VR Play FREE Ready',
+        message: `Great job ${cust.name}! You collected 9 stamps and unlocked a FREE VR play! Your next card is now open for 3 new referrals.`,
+        createdAt: nowIso
+      });
+    } else {
+      customerPopups.push({
+        id: 'POP-' + Date.now(),
+        iconType: 'bolt',
+        badge: 'STAMP ADDED',
+        title: `+1 Stamp (${nextCounters.stamps}/9)`,
+        message: `Paid play recorded. ${9 - nextCounters.stamps} more stamp(s) until your next FREE VR play.`,
+        createdAt: nowIso
+      });
+    }
+
+    const histEntry = {
+      id: txnId,
+      type: 'PAID_PLAY',
+      delta: bankedChange > 0 ? '+1 Stamp (Free Play Unlocked)' : '+1 Stamp',
+      stampsAfter: nextCounters.stamps,
+      staffId: staff.staffId,
+      staffName: staff.displayName,
+      time: nowIso,
+      note: ''
+    };
+
+    const shouldQualifyReferral = Boolean(referrer && referrerRef && !cust.referredByRewarded);
+    const refHasCompletedCardWaiting = Boolean(referrer) && (referrer.stamps || 0) === 0 && (referrer.bankedFreePlays || 0) > 0;
+    const refHasCurrentRefStamp = Boolean(referrer) && getCurrentCardStampTypes(referrer).includes('ref');
+    const refStaleClaim = Boolean(referrer?.cycleRefClaimed) && (refHasCompletedCardWaiting || (!refHasCurrentRefStamp && (referrer.stamps || 0) > 0));
+    const refAlreadyClaimed = shouldQualifyReferral && Boolean(referrer.cycleRefClaimed) && !refStaleClaim;
+    const refPrevCount = shouldQualifyReferral ? (refStaleClaim ? 0 : Number(referrer.cycleRefCount || 0)) : 0;
+    const refNextCount = shouldQualifyReferral && !refAlreadyClaimed ? (refPrevCount + 1) : refPrevCount;
+    const grantBonusStamp = shouldQualifyReferral && !refAlreadyClaimed && refNextCount === 3;
+    const countedInCycle = shouldQualifyReferral && !refAlreadyClaimed && refNextCount <= 3;
+    bonusGrantedToReferrer = grantBonusStamp;
+
+    updatedCustomerSnapshot = {
+      ...cust,
+      stamps: nextCounters.stamps,
+      bankedFreePlays: nextCounters.bankedFreePlays,
+      freeReady: nextCounters.freeReady,
+      paidPlays: (cust.paidPlays || 0) + 1,
+      referredByRewarded: cust.referredByRewarded || shouldQualifyReferral,
+      cycleRefCount: nextCustCycleCount,
+      cycleRefClaimed: nextCustCycleClaimed,
+      recentHistory: [histEntry, ...(cust.recentHistory || [])].slice(0, 40),
+      unreadPopups: customerPopups.slice(-20),
+      updatedAt: nowIso
+    };
+
+    tx.update(custRef, {
+      stamps: updatedCustomerSnapshot.stamps,
+      bankedFreePlays: updatedCustomerSnapshot.bankedFreePlays,
+      freeReady: updatedCustomerSnapshot.freeReady,
+      paidPlays: updatedCustomerSnapshot.paidPlays,
+      referredByRewarded: updatedCustomerSnapshot.referredByRewarded,
+      cycleRefCount: nextCustCycleCount,
+      cycleRefClaimed: nextCustCycleClaimed,
+      recentHistory: updatedCustomerSnapshot.recentHistory,
+      unreadPopups: updatedCustomerSnapshot.unreadPopups,
+      updatedAt: nowIso
+    });
+
+    createdMainTxn = {
+      id: txnId,
+      customerId: cust.id,
+      customerName: cust.name,
+      type: 'PAID_PLAY',
+      delta: '+1 Stamp',
+      stampChange,
+      bankedChange,
+      staffId: staff.staffId,
+      staffName: staff.displayName,
+      time: nowIso,
+      dayKey,
+      undone: false,
+      undoneBy: null,
+      undoReason: null,
+      qualifiedReferrerId: shouldQualifyReferral ? referrer.id : null,
+      qualifiedBonusGranted: grantBonusStamp,
+      qualifiedCountedInCycle: countedInCycle,
+      prevCycleRefCount: prevCustCycleCount,
+      prevCycleRefClaimed: prevCustCycleClaimed
+    };
+    tx.set(doc(db, 'transactions', txnId), createdMainTxn);
+
+    if (shouldQualifyReferral) {
+      const refEntryStatus = refAlreadyClaimed ? 'CYCLE_CAPPED' : 'QUALIFIED';
+      const updatedRefList = (referrer.referralsList || []).map(item =>
+        item.refereeId === cust.id
+          ? { ...item, status: refEntryStatus, qualifiedAt: nowIso }
+          : item
+      );
+      if (!updatedRefList.some(item => item.refereeId === cust.id)) {
+        updatedRefList.push({
+          refereeId: cust.id,
+          refereeName: cust.name,
+          status: refEntryStatus,
+          joinedAt: cust.joined,
+          qualifiedAt: nowIso
+        });
+      }
+
+      const refPopups = [...(referrer.unreadPopups || [])];
+      let refNext = {
+        stamps: referrer.stamps || 0,
+        bankedFreePlays: referrer.bankedFreePlays || 0,
+        freeReady: Boolean(referrer.freeReady)
+      };
+      let nextRefCycleCount = refNextCount;
+      let nextRefCycleClaimed = refStaleClaim ? false : Boolean(referrer.cycleRefClaimed);
+      let nextRefHistory = [...(referrer.recentHistory || [])];
+
+      if (grantBonusStamp) {
+        const bonusTxnId = 'TXN-REF-' + Date.now() + '-' + Math.random().toString(36).slice(2, 5).toUpperCase();
+        refNext = applyStampsToAccount(referrer.stamps || 0, referrer.bankedFreePlays || 0, 1);
+        const refCompletedCard = (refNext.bankedFreePlays - (referrer.bankedFreePlays || 0)) > 0;
+
+        nextRefCycleCount = refCompletedCard ? 0 : 3;
+        nextRefCycleClaimed = refCompletedCard ? false : true;
+
+        refPopups.push({
+          id: 'POP-REF-' + Date.now(),
+          iconType: 'gift',
+          badge: '3/3 REFERRAL BONUS',
+          title: 'Free Stamp Received',
+          message: `Congratulations! You completed 3 referrals (${cust.name} was #3) and received 1 free stamp!${refCompletedCard ? ' Your 10th Free Play is ready and a new referral cycle has started!' : ' Complete this card to unlock another 3-referral bonus.'}`,
+          createdAt: nowIso
+        });
+
+        const refHistEntry = {
+          id: bonusTxnId,
+          type: 'REFERRAL_BONUS',
+          delta: '+1 Stamp (3/3 Referrals)',
+          stampsAfter: refNext.stamps,
+          staffId: 'SYSTEM',
+          staffName: '3-Referral Bonus',
+          time: nowIso,
+          note: `3rd referral: ${cust.name} (${cust.id})`
+        };
+        nextRefHistory = [refHistEntry, ...nextRefHistory].slice(0, 40);
+
+        tx.set(doc(db, 'transactions', bonusTxnId), {
+          id: bonusTxnId,
+          customerId: referrer.id,
+          customerName: referrer.name,
+          type: 'REFERRAL_BONUS',
+          delta: '+1 Stamp (3/3 Referrals)',
+          stampChange: refNext.stamps - (referrer.stamps || 0),
+          bankedChange: refNext.bankedFreePlays - (referrer.bankedFreePlays || 0),
+          staffId: staff.staffId,
+          staffName: staff.displayName,
+          time: nowIso,
+          dayKey,
+          undone: false,
+          undoneBy: null,
+          undoReason: null,
+          qualifiedReferrerId: null,
+          note: `3/3 qualified via ${cust.name} (${cust.id})`
+        });
+
+        bonusInfo = ` ${referrer.name} (${referrer.id}) hit 3/3 referrals & got +1 Free Stamp!`;
+      } else if (!refAlreadyClaimed) {
+        refPopups.push({
+          id: 'POP-REFPROG-' + Date.now(),
+          iconType: 'bolt',
+          badge: `REFERRAL ${refNextCount}/3`,
+          title: `${cust.name} Played Their 1st Game`,
+          message: `Referral progress on this card: ${refNextCount}/3. Refer ${3 - refNextCount} more friend(s) to unlock +1 free stamp!`,
+          createdAt: nowIso
+        });
+        bonusInfo = ` ${referrer.name} (${referrer.id}) referral progress: ${refNextCount}/3.`;
+      } else {
+        bonusInfo = ` ${referrer.name} already claimed this card's 3-referral bonus (no extra stamp).`;
+      }
+
+      tx.update(referrerRef, {
+        stamps: refNext.stamps,
+        bankedFreePlays: refNext.bankedFreePlays,
+        freeReady: refNext.freeReady,
+        qualifiedReferrals: (referrer.qualifiedReferrals || 0) + (countedInCycle ? 1 : 0),
+        cycleRefCount: nextRefCycleCount,
+        cycleRefClaimed: nextRefCycleClaimed,
+        referralsList: updatedRefList,
+        recentHistory: nextRefHistory,
+        unreadPopups: refPopups.slice(-20),
+        updatedAt: nowIso
+      });
+      tx.delete(doc(db, 'customers', referrer.id, 'pendingReferrals', cust.id));
+    }
+
+    tx.set(doc(db, 'stats', 'summary'), {
+      totalMembers: increment(0),
+      totalPaidPlays: increment(1),
+      totalFreeRedeemed: increment(0),
+      totalReferralBonuses: increment(grantBonusStamp ? 1 : 0),
+      updatedAt: nowIso
+    }, { merge: true });
+
+    tx.set(doc(db, 'stats_daily', dayKey), {
+      dayKey,
+      newSignups: increment(0),
+      paidPlays: increment(1),
+      freeRedeemed: increment(0),
+      referralBonuses: increment(grantBonusStamp ? 1 : 0),
+      updatedAt: nowIso
+    }, { merge: true });
+  });
+
+  if (updatedCustomerSnapshot) {
+    await saveCustomersToOfflineDirectory([updatedCustomerSnapshot], false);
+  }
+  return { updatedCustomerSnapshot, createdMainTxn, bonusGrantedToReferrer, bonusInfo };
+}
+
+async function queueOfflineStampAction(cust, staff, nowIso, dayKey, txnId) {
+  await addOfflineQueueItem({
+    queueId: 'Q-' + txnId,
+    type: 'PAID_PLAY',
+    customerId: cust.id,
+    customerName: cust.name,
+    delta: '+1 Stamp',
+    staffId: staff.staffId,
+    staffName: staff.displayName,
+    createdAt: nowIso,
+    dayKey,
+    txnId,
+    createdAtMs: Date.now()
+  });
+  await refreshOfflineMetaState();
+  const preview = computeOfflineMemberPreview(
+    state.staffLookupCache[cust.id] || cust,
+    state.offlineQueue
+  );
+  state.verifiedToken = null;
+  state.rejected = false;
+  state.scannedCustomer = null;
+  showToast('info', `Saved Offline (+1 Stamp)`, `${cust.name} (${preview.stamps}/9) queued. Will sync when online.`);
+}
+
 window.addPaidStamp = async () => {
   if (!state.verifiedToken || !state.scannedCustomer || !state.staffProfile || state.busy) {
     return showToast('error', 'Verification Needed', 'Verify customer photo first.');
@@ -1298,267 +1911,27 @@ window.addPaidStamp = async () => {
   render();
 
   const staff = state.staffProfile;
-  const custId = state.scannedCustomer.id;
+  const cust = state.scannedCustomer;
+  const custId = cust.id;
   const nowIso = new Date().toISOString();
   const dayKey = getDayKey();
   const txnId = 'TXN-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6).toUpperCase();
-  let bonusTxnId = null;
-  let bonusInfo = '';
 
   try {
-    let updatedCustomerSnapshot = null;
-    let createdMainTxn = null;
-    let bonusGrantedToReferrer = false;
+    if (!navigator.onLine || state.isOffline || custId.startsWith('OFFLINE-')) {
+      await queueOfflineStampAction(cust, staff, nowIso, dayKey, txnId);
+      return;
+    }
 
-    await runTransaction(db, async (tx) => {
-      const custRef = doc(db, 'customers', custId);
-      const custSnap = await tx.get(custRef);
-      if (!custSnap.exists()) throw new Error('Customer record no longer exists.');
-      const cust = custSnap.data();
-
-      let referrerRef = null;
-      let referrer = null;
-      if (cust.referredBy && !cust.referredByRewarded) {
-        referrerRef = doc(db, 'customers', cust.referredBy);
-        const refSnap = await tx.get(referrerRef);
-        if (refSnap.exists()) referrer = refSnap.data();
-      }
-
-      const nextCounters = applyStampsToAccount(cust.stamps || 0, cust.bankedFreePlays || 0, 1);
-      const stampChange = nextCounters.stamps - (cust.stamps || 0);
-      const bankedChange = nextCounters.bankedFreePlays - (cust.bankedFreePlays || 0);
-
-      // Reset referral bonus eligibility when a 9-stamp card cycle completes
-      const prevCustCycleCount = Number(cust.cycleRefCount || 0);
-      const prevCustCycleClaimed = Boolean(cust.cycleRefClaimed);
-      const nextCustCycleCount = bankedChange > 0 ? 0 : prevCustCycleCount;
-      const nextCustCycleClaimed = bankedChange > 0 ? false : prevCustCycleClaimed;
-
-      const customerPopups = [...(cust.unreadPopups || [])];
-      if (bankedChange > 0) {
-        customerPopups.push({
-          id: 'POP-' + Date.now(),
-          iconType: 'gift',
-          badge: 'FREE PLAY UNLOCKED',
-          title: '10th VR Play FREE Ready',
-          message: `Great job ${cust.name}! You collected 9 stamps and unlocked a FREE VR play! Your next card is now open for 3 new referrals.`,
-          createdAt: nowIso
-        });
-      } else {
-        customerPopups.push({
-          id: 'POP-' + Date.now(),
-          iconType: 'bolt',
-          badge: 'STAMP ADDED',
-          title: `+1 Stamp (${nextCounters.stamps}/9)`,
-          message: `Paid play recorded. ${9 - nextCounters.stamps} more stamp(s) until your next FREE VR play.`,
-          createdAt: nowIso
-        });
-      }
-
-      const histEntry = {
-        id: txnId,
-        type: 'PAID_PLAY',
-        delta: bankedChange > 0 ? '+1 Stamp (Free Play Unlocked)' : '+1 Stamp',
-        stampsAfter: nextCounters.stamps,
-        staffId: staff.staffId,
-        staffName: staff.displayName,
-        time: nowIso,
-        note: ''
-      };
-
-      const shouldQualifyReferral = Boolean(referrer && referrerRef && !cust.referredByRewarded);
-      const refHasCompletedCardWaiting = Boolean(referrer) && (referrer.stamps || 0) === 0 && (referrer.bankedFreePlays || 0) > 0;
-      const refHasCurrentRefStamp = Boolean(referrer) && getCurrentCardStampTypes(referrer).includes('ref');
-      const refStaleClaim = Boolean(referrer?.cycleRefClaimed) && (refHasCompletedCardWaiting || (!refHasCurrentRefStamp && (referrer.stamps || 0) > 0));
-      const refAlreadyClaimed = shouldQualifyReferral && Boolean(referrer.cycleRefClaimed) && !refStaleClaim;
-      const refPrevCount = shouldQualifyReferral ? (refStaleClaim ? 0 : Number(referrer.cycleRefCount || 0)) : 0;
-      const refNextCount = shouldQualifyReferral && !refAlreadyClaimed ? (refPrevCount + 1) : refPrevCount;
-      const grantBonusStamp = shouldQualifyReferral && !refAlreadyClaimed && refNextCount === 3;
-      const countedInCycle = shouldQualifyReferral && !refAlreadyClaimed && refNextCount <= 3;
-      bonusGrantedToReferrer = grantBonusStamp;
-
-      updatedCustomerSnapshot = {
-        ...cust,
-        stamps: nextCounters.stamps,
-        bankedFreePlays: nextCounters.bankedFreePlays,
-        freeReady: nextCounters.freeReady,
-        paidPlays: (cust.paidPlays || 0) + 1,
-        referredByRewarded: cust.referredByRewarded || shouldQualifyReferral,
-        cycleRefCount: nextCustCycleCount,
-        cycleRefClaimed: nextCustCycleClaimed,
-        recentHistory: [histEntry, ...(cust.recentHistory || [])].slice(0, 40),
-        unreadPopups: customerPopups.slice(-20),
-        updatedAt: nowIso
-      };
-
-      tx.update(custRef, {
-        stamps: updatedCustomerSnapshot.stamps,
-        bankedFreePlays: updatedCustomerSnapshot.bankedFreePlays,
-        freeReady: updatedCustomerSnapshot.freeReady,
-        paidPlays: updatedCustomerSnapshot.paidPlays,
-        referredByRewarded: updatedCustomerSnapshot.referredByRewarded,
-        cycleRefCount: nextCustCycleCount,
-        cycleRefClaimed: nextCustCycleClaimed,
-        recentHistory: updatedCustomerSnapshot.recentHistory,
-        unreadPopups: updatedCustomerSnapshot.unreadPopups,
-        updatedAt: nowIso
-      });
-
-      createdMainTxn = {
-        id: txnId,
-        customerId: cust.id,
-        customerName: cust.name,
-        type: 'PAID_PLAY',
-        delta: '+1 Stamp',
-        stampChange,
-        bankedChange,
-        staffId: staff.staffId,
-        staffName: staff.displayName,
-        time: nowIso,
-        dayKey,
-        undone: false,
-        undoneBy: null,
-        undoReason: null,
-        qualifiedReferrerId: shouldQualifyReferral ? referrer.id : null,
-        qualifiedBonusGranted: grantBonusStamp,
-        qualifiedCountedInCycle: countedInCycle,
-        prevCycleRefCount: prevCustCycleCount,
-        prevCycleRefClaimed: prevCustCycleClaimed
-      };
-      tx.set(doc(db, 'transactions', txnId), createdMainTxn);
-
-      // Qualify referral ONLY after the referred player's 1st paid play;
-      // Grant +1 extra stamp ONLY upon reaching 3/3 referrals in the current card cycle.
-      if (shouldQualifyReferral) {
-        const refEntryStatus = refAlreadyClaimed ? 'CYCLE_CAPPED' : 'QUALIFIED';
-        const updatedRefList = (referrer.referralsList || []).map(item =>
-          item.refereeId === cust.id
-            ? { ...item, status: refEntryStatus, qualifiedAt: nowIso }
-            : item
-        );
-        if (!updatedRefList.some(item => item.refereeId === cust.id)) {
-          updatedRefList.push({
-            refereeId: cust.id,
-            refereeName: cust.name,
-            status: refEntryStatus,
-            joinedAt: cust.joined,
-            qualifiedAt: nowIso
-          });
-        }
-
-        const refPopups = [...(referrer.unreadPopups || [])];
-        let refNext = {
-          stamps: referrer.stamps || 0,
-          bankedFreePlays: referrer.bankedFreePlays || 0,
-          freeReady: Boolean(referrer.freeReady)
-        };
-        let nextRefCycleCount = refNextCount;
-        let nextRefCycleClaimed = refStaleClaim ? false : Boolean(referrer.cycleRefClaimed);
-        let nextRefHistory = [...(referrer.recentHistory || [])];
-
-        if (grantBonusStamp) {
-          bonusTxnId = 'TXN-REF-' + Date.now() + '-' + Math.random().toString(36).slice(2, 5).toUpperCase();
-          refNext = applyStampsToAccount(referrer.stamps || 0, referrer.bankedFreePlays || 0, 1);
-          const refCompletedCard = (refNext.bankedFreePlays - (referrer.bankedFreePlays || 0)) > 0;
-
-          // If the bonus stamp itself completed the 9-stamp card, reset for the next card;
-          // otherwise lock further referral stamps until this card completes.
-          nextRefCycleCount = refCompletedCard ? 0 : 3;
-          nextRefCycleClaimed = refCompletedCard ? false : true;
-
-          refPopups.push({
-            id: 'POP-REF-' + Date.now(),
-            iconType: 'gift',
-            badge: '3/3 REFERRAL BONUS',
-            title: 'Free Stamp Received',
-            message: `Congratulations! You completed 3 referrals (${cust.name} was #3) and received 1 free stamp!${refCompletedCard ? ' Your 10th Free Play is ready and a new referral cycle has started!' : ' Complete this card to unlock another 3-referral bonus.'}`,
-            createdAt: nowIso
-          });
-
-          const refHistEntry = {
-            id: bonusTxnId,
-            type: 'REFERRAL_BONUS',
-            delta: '+1 Stamp (3/3 Referrals)',
-            stampsAfter: refNext.stamps,
-            staffId: 'SYSTEM',
-            staffName: '3-Referral Bonus',
-            time: nowIso,
-            note: `3rd referral: ${cust.name} (${cust.id})`
-          };
-          nextRefHistory = [refHistEntry, ...nextRefHistory].slice(0, 40);
-
-          tx.set(doc(db, 'transactions', bonusTxnId), {
-            id: bonusTxnId,
-            customerId: referrer.id,
-            customerName: referrer.name,
-            type: 'REFERRAL_BONUS',
-            delta: '+1 Stamp (3/3 Referrals)',
-            stampChange: refNext.stamps - (referrer.stamps || 0),
-            bankedChange: refNext.bankedFreePlays - (referrer.bankedFreePlays || 0),
-            staffId: staff.staffId,
-            staffName: staff.displayName,
-            time: nowIso,
-            dayKey,
-            undone: false,
-            undoneBy: null,
-            undoReason: null,
-            qualifiedReferrerId: null,
-            note: `3/3 qualified via ${cust.name} (${cust.id})`
-          });
-
-          bonusInfo = ` ${referrer.name} (${referrer.id}) hit 3/3 referrals & got +1 Free Stamp!`;
-        } else if (!refAlreadyClaimed) {
-          refPopups.push({
-            id: 'POP-REFPROG-' + Date.now(),
-            iconType: 'bolt',
-            badge: `REFERRAL ${refNextCount}/3`,
-            title: `${cust.name} Played Their 1st Game`,
-            message: `Referral progress on this card: ${refNextCount}/3. Refer ${3 - refNextCount} more friend(s) to unlock +1 free stamp!`,
-            createdAt: nowIso
-          });
-          bonusInfo = ` ${referrer.name} (${referrer.id}) referral progress: ${refNextCount}/3.`;
-        } else {
-          bonusInfo = ` ${referrer.name} already claimed this card's 3-referral bonus (no extra stamp).`;
-        }
-
-        tx.update(referrerRef, {
-          stamps: refNext.stamps,
-          bankedFreePlays: refNext.bankedFreePlays,
-          freeReady: refNext.freeReady,
-          qualifiedReferrals: (referrer.qualifiedReferrals || 0) + (countedInCycle ? 1 : 0),
-          cycleRefCount: nextRefCycleCount,
-          cycleRefClaimed: nextRefCycleClaimed,
-          referralsList: updatedRefList,
-          recentHistory: nextRefHistory,
-          unreadPopups: refPopups.slice(-20),
-          updatedAt: nowIso
-        });
-        tx.delete(doc(db, 'customers', referrer.id, 'pendingReferrals', cust.id));
-      }
-
-      tx.set(doc(db, 'stats', 'summary'), {
-        totalMembers: increment(0),
-        totalPaidPlays: increment(1),
-        totalFreeRedeemed: increment(0),
-        totalReferralBonuses: increment(grantBonusStamp ? 1 : 0),
-        updatedAt: nowIso
-      }, { merge: true });
-
-      tx.set(doc(db, 'stats_daily', dayKey), {
-        dayKey,
-        newSignups: increment(0),
-        paidPlays: increment(1),
-        freeRedeemed: increment(0),
-        referralBonuses: increment(grantBonusStamp ? 1 : 0),
-        updatedAt: nowIso
-      }, { merge: true });
-    });
+    const { updatedCustomerSnapshot, createdMainTxn, bonusGrantedToReferrer, bonusInfo } =
+      await executePaidPlayTransaction(custId, staff, nowIso, dayKey, txnId);
 
     state.verifiedToken = null;
     state.rejected = false;
     state.scannedCustomer = null;
     state.staffLookupCache[updatedCustomerSnapshot.id] = updatedCustomerSnapshot;
     if (updatedCustomerSnapshot.mobile) state.staffLookupCache[updatedCustomerSnapshot.mobile] = updatedCustomerSnapshot;
+    await refreshOfflineMetaState();
     trackFirebaseOps(2, bonusGrantedToReferrer ? 5 : 4);
     if (createdMainTxn) state.shiftTxns.unshift(createdMainTxn);
     state.adminOverviewLoaded = false;
@@ -1570,12 +1943,136 @@ window.addPaidStamp = async () => {
       (updatedCustomerSnapshot.bankedFreePlays > 0 ? `${updatedCustomerSnapshot.bankedFreePlays} Free Play(s) Ready! ` : 'Ready for next player.') + bonusInfo
     );
   } catch (err) {
-    showToast('error', 'Stamp Failed', err.message || 'Could not save stamp.');
+    if (isNetworkOrOfflineError(err)) {
+      state.isOffline = true;
+      await queueOfflineStampAction(cust, staff, nowIso, dayKey, txnId);
+    } else {
+      showToast('error', 'Stamp Failed', err.message || 'Could not save stamp.');
+    }
   } finally {
     state.busy = false;
     render();
   }
 };
+
+async function executeRedeemFreeTransaction(custId, staff, nowIso, dayKey, txnId) {
+  let updatedCustomerSnapshot = null;
+  let createdTxn = null;
+
+  await runTransaction(db, async (tx) => {
+    const custRef = doc(db, 'customers', custId);
+    const custSnap = await tx.get(custRef);
+    if (!custSnap.exists()) throw new Error('Customer not found.');
+    const cust = custSnap.data();
+
+    const currentBanked = cust.bankedFreePlays || 0;
+    if (currentBanked <= 0) throw new Error('No free plays available.');
+
+    const nextBanked = currentBanked - 1;
+    const nextFreeReady = nextBanked > 0;
+
+    const histEntry = {
+      id: txnId,
+      type: 'FREE_REDEEMED',
+      delta: '1 Free Play Used',
+      stampsAfter: cust.stamps || 0,
+      staffId: staff.staffId,
+      staffName: staff.displayName,
+      time: nowIso,
+      note: ''
+    };
+
+    const popups = [...(cust.unreadPopups || []), {
+      id: 'POP-FREE-' + Date.now(),
+      iconType: 'gift',
+      badge: 'FREE PLAY REDEEMED',
+      title: 'Enjoy Your Free VR Play',
+      message: `Your free VR session has been redeemed. Current card progress: ${cust.stamps || 0}/9 stamps.`,
+      createdAt: nowIso
+    }].slice(-20);
+
+    updatedCustomerSnapshot = {
+      ...cust,
+      bankedFreePlays: nextBanked,
+      freeReady: nextFreeReady,
+      freeRedeemed: (cust.freeRedeemed || 0) + 1,
+      recentHistory: [histEntry, ...(cust.recentHistory || [])].slice(0, 40),
+      unreadPopups: popups,
+      updatedAt: nowIso
+    };
+
+    tx.update(custRef, {
+      bankedFreePlays: nextBanked,
+      freeReady: nextFreeReady,
+      freeRedeemed: updatedCustomerSnapshot.freeRedeemed,
+      recentHistory: updatedCustomerSnapshot.recentHistory,
+      unreadPopups: popups,
+      updatedAt: nowIso
+    });
+
+    createdTxn = {
+      id: txnId,
+      customerId: cust.id,
+      customerName: cust.name,
+      type: 'FREE_REDEEMED',
+      delta: '1 Free Play Used',
+      stampChange: 0,
+      bankedChange: -1,
+      staffId: staff.staffId,
+      staffName: staff.displayName,
+      time: nowIso,
+      dayKey,
+      undone: false,
+      undoneBy: null,
+      undoReason: null,
+      qualifiedReferrerId: null
+    };
+    tx.set(doc(db, 'transactions', txnId), createdTxn);
+
+    tx.set(doc(db, 'stats', 'summary'), {
+      totalMembers: increment(0),
+      totalPaidPlays: increment(0),
+      totalFreeRedeemed: increment(1),
+      totalReferralBonuses: increment(0),
+      updatedAt: nowIso
+    }, { merge: true });
+
+    tx.set(doc(db, 'stats_daily', dayKey), {
+      dayKey,
+      newSignups: increment(0),
+      paidPlays: increment(0),
+      freeRedeemed: increment(1),
+      referralBonuses: increment(0),
+      updatedAt: nowIso
+    }, { merge: true });
+  });
+
+  if (updatedCustomerSnapshot) {
+    await saveCustomersToOfflineDirectory([updatedCustomerSnapshot], false);
+  }
+  return { updatedCustomerSnapshot, createdTxn };
+}
+
+async function queueOfflineRedeemAction(cust, staff, nowIso, dayKey, txnId) {
+  await addOfflineQueueItem({
+    queueId: 'Q-' + txnId,
+    type: 'FREE_REDEEMED',
+    customerId: cust.id,
+    customerName: cust.name,
+    delta: '1 Free Play Used',
+    staffId: staff.staffId,
+    staffName: staff.displayName,
+    createdAt: nowIso,
+    dayKey,
+    txnId,
+    createdAtMs: Date.now()
+  });
+  await refreshOfflineMetaState();
+  state.verifiedToken = null;
+  state.rejected = false;
+  state.scannedCustomer = null;
+  showToast('info', 'Free Play Saved Offline', `${cust.name}'s redemption queued. Will sync when online.`);
+}
 
 window.redeemFreePlay = async () => {
   if (!state.verifiedToken || !state.scannedCustomer || !state.staffProfile || state.busy) {
@@ -1589,108 +2086,27 @@ window.redeemFreePlay = async () => {
   render();
 
   const staff = state.staffProfile;
-  const custId = state.scannedCustomer.id;
+  const cust = state.scannedCustomer;
+  const custId = cust.id;
   const nowIso = new Date().toISOString();
   const dayKey = getDayKey();
   const txnId = 'TXN-FREE-' + Date.now() + '-' + Math.random().toString(36).slice(2, 5).toUpperCase();
 
   try {
-    let updatedCustomerSnapshot = null;
-    let createdTxn = null;
+    if (!navigator.onLine || state.isOffline || custId.startsWith('OFFLINE-')) {
+      await queueOfflineRedeemAction(cust, staff, nowIso, dayKey, txnId);
+      return;
+    }
 
-    await runTransaction(db, async (tx) => {
-      const custRef = doc(db, 'customers', custId);
-      const custSnap = await tx.get(custRef);
-      if (!custSnap.exists()) throw new Error('Customer not found.');
-      const cust = custSnap.data();
-
-      const currentBanked = cust.bankedFreePlays || 0;
-      if (currentBanked <= 0) throw new Error('No free plays available.');
-
-      const nextBanked = currentBanked - 1;
-      const nextFreeReady = nextBanked > 0;
-
-      const histEntry = {
-        id: txnId,
-        type: 'FREE_REDEEMED',
-        delta: '1 Free Play Used',
-        stampsAfter: cust.stamps || 0,
-        staffId: staff.staffId,
-        staffName: staff.displayName,
-        time: nowIso,
-        note: ''
-      };
-
-      const popups = [...(cust.unreadPopups || []), {
-        id: 'POP-FREE-' + Date.now(),
-        iconType: 'gift',
-        badge: 'FREE PLAY REDEEMED',
-        title: 'Enjoy Your Free VR Play',
-        message: `Your free VR session has been redeemed. Current card progress: ${cust.stamps || 0}/9 stamps.`,
-        createdAt: nowIso
-      }].slice(-20);
-
-      updatedCustomerSnapshot = {
-        ...cust,
-        bankedFreePlays: nextBanked,
-        freeReady: nextFreeReady,
-        freeRedeemed: (cust.freeRedeemed || 0) + 1,
-        recentHistory: [histEntry, ...(cust.recentHistory || [])].slice(0, 40),
-        unreadPopups: popups,
-        updatedAt: nowIso
-      };
-
-      tx.update(custRef, {
-        bankedFreePlays: nextBanked,
-        freeReady: nextFreeReady,
-        freeRedeemed: updatedCustomerSnapshot.freeRedeemed,
-        recentHistory: updatedCustomerSnapshot.recentHistory,
-        unreadPopups: popups,
-        updatedAt: nowIso
-      });
-
-      createdTxn = {
-        id: txnId,
-        customerId: cust.id,
-        customerName: cust.name,
-        type: 'FREE_REDEEMED',
-        delta: '1 Free Play Used',
-        stampChange: 0,
-        bankedChange: -1,
-        staffId: staff.staffId,
-        staffName: staff.displayName,
-        time: nowIso,
-        dayKey,
-        undone: false,
-        undoneBy: null,
-        undoReason: null,
-        qualifiedReferrerId: null
-      };
-      tx.set(doc(db, 'transactions', txnId), createdTxn);
-
-      tx.set(doc(db, 'stats', 'summary'), {
-        totalMembers: increment(0),
-        totalPaidPlays: increment(0),
-        totalFreeRedeemed: increment(1),
-        totalReferralBonuses: increment(0),
-        updatedAt: nowIso
-      }, { merge: true });
-
-      tx.set(doc(db, 'stats_daily', dayKey), {
-        dayKey,
-        newSignups: increment(0),
-        paidPlays: increment(0),
-        freeRedeemed: increment(1),
-        referralBonuses: increment(0),
-        updatedAt: nowIso
-      }, { merge: true });
-    });
+    const { updatedCustomerSnapshot, createdTxn } =
+      await executeRedeemFreeTransaction(custId, staff, nowIso, dayKey, txnId);
 
     state.verifiedToken = null;
     state.rejected = false;
     state.scannedCustomer = null;
     state.staffLookupCache[updatedCustomerSnapshot.id] = updatedCustomerSnapshot;
     if (updatedCustomerSnapshot.mobile) state.staffLookupCache[updatedCustomerSnapshot.mobile] = updatedCustomerSnapshot;
+    await refreshOfflineMetaState();
     trackFirebaseOps(1, 4);
     if (createdTxn) state.shiftTxns.unshift(createdTxn);
     state.adminOverviewLoaded = false;
@@ -1698,11 +2114,195 @@ window.redeemFreePlay = async () => {
 
     showToast('success', 'Free Play Redeemed', `${updatedCustomerSnapshot.name} redeemed 1 free VR session. Ready for next player.`);
   } catch (err) {
-    showToast('error', 'Redeem Failed', err.message || 'Could not redeem free play.');
+    if (isNetworkOrOfflineError(err)) {
+      state.isOffline = true;
+      await queueOfflineRedeemAction(cust, staff, nowIso, dayKey, txnId);
+    } else {
+      showToast('error', 'Redeem Failed', err.message || 'Could not redeem free play.');
+    }
   } finally {
     state.busy = false;
     render();
   }
+};
+
+window.syncBoothDirectory = async (silent = false) => {
+  if (!db || !state.staffProfile || state.offlineSyncing) return;
+  if (!navigator.onLine || state.isOffline) {
+    if (!silent) showToast('error', 'No Internet', 'Connect to internet first to download player cache.');
+    return;
+  }
+  state.offlineSyncing = true;
+  render();
+  try {
+    const snaps = await trackedGetDocs(collection(db, 'customers'));
+    const remoteCustomers = snaps.docs.map(d => d.data());
+    const existingLocal = await getAllOfflineDirectory();
+    const queue = await getOfflineQueue();
+    const pendingTempIds = new Set(queue.filter(q => q.type === 'REGISTER_OFFLINE').map(q => q.tempId));
+    const localTempCustomers = existingLocal.filter(c => c.isOfflineTemp && pendingTempIds.has(c.id));
+
+    await saveCustomersToOfflineDirectory([...remoteCustomers, ...localTempCustomers], true);
+    const nowIso = new Date().toISOString();
+    await setOfflineMeta('lastOfflineSyncAt', nowIso);
+    await refreshOfflineMetaState();
+    if (!silent) {
+      showToast('success', 'Offline Cache Ready', `${remoteCustomers.length} player passes downloaded for offline use.`);
+    }
+  } catch (err) {
+    if (!silent) showToast('error', 'Cache Sync Failed', err.message || 'Could not download players.');
+  } finally {
+    state.offlineSyncing = false;
+    render();
+  }
+};
+
+window.syncOfflineQueue = async (silent = false) => {
+  if (!db || !state.staffProfile || state.offlineSyncing) return;
+  if (!navigator.onLine || state.isOffline) {
+    if (!silent) showToast('error', 'Still Offline', 'Waiting for internet connection to sync.');
+    return;
+  }
+
+  state.offlineSyncing = true;
+  render();
+  let syncedCount = 0;
+  let failedCount = 0;
+  const tempIdMap = {};
+
+  try {
+    const queue = await getOfflineQueue();
+    for (let i = 0; i < queue.length; i++) {
+      const item = queue[i];
+      try {
+        if (item.type === 'REGISTER_OFFLINE') {
+          let existingRemote = await findCustomerByIdOrMobile(item.mobile);
+          let resolvedId = '';
+          if (existingRemote) {
+            resolvedId = existingRemote.id;
+            await saveCustomersToOfflineDirectory([existingRemote], false);
+          } else {
+            let referrerId = null;
+            const rawRef = normalizeMemberOrMobile(item.referrerRaw || '');
+            const mappedRef = tempIdMap[rawRef] || rawRef;
+            if (mappedRef) {
+              if (mappedRef.startsWith('PDVR-')) {
+                const refCodeSnap = await trackedGetDoc(doc(db, 'referralCodes', mappedRef));
+                if (refCodeSnap.exists()) referrerId = mappedRef;
+              } else {
+                const refCust = await findCustomerByIdOrMobile(mappedRef);
+                if (refCust) referrerId = refCust.id;
+              }
+            }
+            const res = await createCustomerAuthAndRecord({
+              name: item.name,
+              mobile: item.mobile,
+              pin: item.pin,
+              photo: item.photo,
+              referrerId,
+              isSelfRegister: false,
+              nowIso: item.createdAt || new Date().toISOString(),
+              dayKey: item.dayKey || getDayKey()
+            });
+            resolvedId = res.createdId;
+          }
+
+          tempIdMap[item.tempId] = resolvedId;
+          await deleteOfflineDirectoryCustomer(item.tempId);
+          for (let j = i + 1; j < queue.length; j++) {
+            if (queue[j].customerId === item.tempId) {
+              queue[j].customerId = resolvedId;
+              await addOfflineQueueItem(queue[j]);
+            }
+          }
+          await removeOfflineQueueItem(item.queueId);
+          syncedCount++;
+        } else if (item.type === 'PAID_PLAY') {
+          const targetId = tempIdMap[item.customerId] || item.customerId;
+          if (!targetId || targetId.startsWith('OFFLINE-')) {
+            throw new Error('Offline registration must sync first.');
+          }
+          const staff = { staffId: item.staffId, displayName: item.staffName };
+          const res = await executePaidPlayTransaction(
+            targetId,
+            staff,
+            item.createdAt || new Date().toISOString(),
+            item.dayKey || getDayKey(),
+            item.txnId
+          );
+          if (res.updatedCustomerSnapshot) {
+            state.staffLookupCache[res.updatedCustomerSnapshot.id] = res.updatedCustomerSnapshot;
+          }
+          await removeOfflineQueueItem(item.queueId);
+          syncedCount++;
+        } else if (item.type === 'FREE_REDEEMED') {
+          const targetId = tempIdMap[item.customerId] || item.customerId;
+          const staff = { staffId: item.staffId, displayName: item.staffName };
+          const res = await executeRedeemFreeTransaction(
+            targetId,
+            staff,
+            item.createdAt || new Date().toISOString(),
+            item.dayKey || getDayKey(),
+            item.txnId
+          );
+          if (res.updatedCustomerSnapshot) {
+            state.staffLookupCache[res.updatedCustomerSnapshot.id] = res.updatedCustomerSnapshot;
+          }
+          await removeOfflineQueueItem(item.queueId);
+          syncedCount++;
+        }
+      } catch (itemErr) {
+        if (isNetworkOrOfflineError(itemErr)) {
+          state.isOffline = true;
+          break;
+        }
+        failedCount++;
+      }
+    }
+
+    if (syncedCount > 0) {
+      await setOfflineMeta('lastOfflineSyncAt', new Date().toISOString());
+      state.shiftLoaded = false;
+      state.adminOverviewLoaded = false;
+      state.adminTxnsLoaded = false;
+    }
+    await refreshOfflineMetaState();
+
+    if (syncedCount > 0 && failedCount === 0) {
+      showToast('success', 'Offline Queue Synced', `${syncedCount} offline action(s) saved to Firebase.`);
+    } else if (syncedCount > 0 || failedCount > 0) {
+      showToast('info', 'Sync Finished', `${syncedCount} synced, ${failedCount} failed (check Shift queue).`);
+    } else if (!silent) {
+      showToast('info', 'Nothing Pending', 'All offline actions are already synced.');
+    }
+  } finally {
+    state.offlineSyncing = false;
+    render();
+  }
+};
+
+window.cancelOfflineQueueItem = async (queueId) => {
+  const queue = await getOfflineQueue();
+  const target = queue.find(q => q.queueId === queueId);
+  if (!target) return;
+  if (target.type === 'REGISTER_OFFLINE') {
+    const hasDependentStamps = queue.some(q => q.queueId !== queueId && q.customerId === target.tempId);
+    if (hasDependentStamps) {
+      return showToast('error', 'Remove Stamps First', 'Remove pending stamps for this offline player before deleting their registration.');
+    }
+    await deleteOfflineDirectoryCustomer(target.tempId);
+    if (state.scannedCustomer?.id === target.tempId) {
+      state.scannedCustomer = null;
+      state.verifiedToken = null;
+    }
+  }
+  await removeOfflineQueueItem(queueId);
+  await refreshOfflineMetaState();
+  if (state.scannedCustomer && state.staffLookupCache[state.scannedCustomer.id]) {
+    state.scannedCustomer = computeOfflineMemberPreview(state.staffLookupCache[state.scannedCustomer.id]);
+  }
+  showToast('info', 'Offline Item Removed', 'Pending offline action removed from queue.');
+  render();
 };
 
 window.promptUndoTransaction = (txnId) => {
@@ -2825,6 +3425,14 @@ function renderLoyaltyCard(cust) {
 
   return `
     <div class="max-w-md mx-auto space-y-3">
+      ${state.isOffline ? `
+        <div class="bg-amber-50 border border-amber-200 rounded-2xl px-3.5 py-2 flex items-center justify-between gap-2 text-[11px] font-bold text-amber-900">
+          <span class="inline-flex items-center gap-1.5">
+            <span class="w-2 h-2 rounded-full bg-amber-500 flex-shrink-0"></span>
+            Offline Mode — Saved Pass Ready for Booth Scan
+          </span>
+        </div>
+      ` : ''}
       <div class="rounded-3xl overflow-hidden border border-[#E2D6BE] shadow-sm bg-[#F5EFE2] text-slate-900">
         <!-- Warm Cream Split Header: Left Details + Large Bold Amber ID | Right Tap-to-Zoom QR -->
         <div class="bg-[#EADFC8] px-4 py-4 border-b border-[#DFD2B6] flex items-center justify-between gap-3">
@@ -3192,6 +3800,11 @@ function renderCustomerPortal(root, nav, badge, subtitle) {
   if (!cust) {
     root.innerHTML = `
       ${renderAuthErrorBanner()}
+      ${state.isOffline ? `
+        <div class="max-w-md mx-auto mt-3 bg-amber-50 border border-amber-200 rounded-2xl px-4 py-3 text-xs font-bold text-amber-900">
+          Offline Mode: Connect briefly once to open a card on this device. Already-opened cards &amp; the VR Menu work offline.
+        </div>
+      ` : ''}
       <form onsubmit="customerSignIn(event)" class="max-w-md mx-auto app-card rounded-3xl p-6 space-y-4 mt-4">
         <div>
           <h2 class="text-lg font-black text-slate-900">Sign In to Your Loyalty Card</h2>
@@ -3320,6 +3933,38 @@ function renderCustomerPortal(root, nav, badge, subtitle) {
   }
 }
 
+function renderStaffOfflineBar() {
+  const pending = state.offlineQueue.length;
+  const offline = state.isOffline;
+  const lastSyncLabel = state.lastOfflineSyncAt ? formatShortTime(state.lastOfflineSyncAt) : 'Not synced yet';
+  return `
+    <div class="app-card rounded-2xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 border ${offline ? 'border-amber-300 bg-amber-50/70' : 'border-slate-200'}">
+      <div class="min-w-0 flex items-center gap-2">
+        <span class="w-2.5 h-2.5 rounded-full flex-shrink-0 ${offline ? 'bg-amber-500' : 'bg-emerald-500'}"></span>
+        <div class="min-w-0">
+          <p class="text-xs font-black text-slate-900 leading-tight">
+            ${offline ? 'Offline Mode' : 'Online'} • ${state.offlineDirCount} Cached
+            ${pending > 0 ? `<span class="ml-1 px-2 py-0.5 rounded-full bg-amber-200 text-amber-950 text-[10px] font-black">${pending} Pending</span>` : ''}
+          </p>
+          <p class="text-[10px] text-slate-500 truncate">Last cache: ${escapeHtml(lastSyncLabel)}</p>
+        </div>
+      </div>
+      <div class="flex items-center gap-1.5 flex-shrink-0">
+        ${pending > 0 && !offline ? `
+          <button type="button" onclick="syncOfflineQueue()" ${state.offlineSyncing ? 'disabled' : ''}
+            class="px-2.5 py-1.5 rounded-xl bg-amber-500 text-slate-950 text-[11px] font-black flex items-center gap-1 whitespace-nowrap">
+            ${ICONS.refresh}<span>${state.offlineSyncing ? 'Syncing...' : `Sync Now (${pending})`}</span>
+          </button>
+        ` : ''}
+        <button type="button" onclick="syncBoothDirectory()" ${state.offlineSyncing || offline ? 'disabled' : ''}
+          class="px-2.5 py-1.5 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-700 text-[11px] font-extrabold flex items-center gap-1 whitespace-nowrap ${offline ? 'opacity-50' : ''}">
+          ${ICONS.download}<span>${state.offlineSyncing ? 'Busy...' : 'Sync Cache'}</span>
+        </button>
+      </div>
+    </div>
+  `;
+}
+
 function renderStaffPortal(root, nav, badge, subtitle) {
   if (badge) {
     badge.textContent = 'Staff Booth';
@@ -3360,36 +4005,73 @@ function renderStaffPortal(root, nav, badge, subtitle) {
   }
 
   if (state.staffTab === 'SHIFT') {
-    if (!state.shiftLoaded) loadStaffShiftTxns();
+    if (!state.shiftLoaded && navigator.onLine && !state.isOffline) loadStaffShiftTxns();
     root.innerHTML = `
-      <div class="max-w-lg mx-auto app-card rounded-3xl p-5 space-y-4">
-        <div class="flex items-center justify-between">
-          <h2 class="text-base font-black text-slate-900">My Shift Activity</h2>
-          <button onclick="loadStaffShiftTxns(true)" class="text-xs font-bold text-indigo-600">Refresh</button>
-        </div>
-        ${state.shiftTxns.length === 0 ? `<p class="text-xs text-slate-500 text-center py-6">No transactions recorded in recent shift.</p>` : `
-          <div class="space-y-2">
-            ${state.shiftTxns.map(t => `
-              <div class="flex items-center justify-between gap-2 bg-slate-50 border border-slate-200 rounded-2xl p-3 ${t.undone ? 'opacity-60' : ''}">
-                <div class="min-w-0">
-                  <p class="text-xs font-extrabold text-slate-900 truncate">
-                    ${escapeHtml(t.customerName)} <span class="font-mono text-indigo-600">(${escapeHtml(t.customerId)})</span>
-                  </p>
-                  <p class="text-[11px] text-slate-500">
-                    ${escapeHtml(t.type)} • ${escapeHtml(t.delta)} • ${escapeHtml(formatShortTime(t.time))}
-                    ${t.undone ? ' • UNDONE' : ''}
-                  </p>
-                </div>
-                ${!t.undone && (t.type === 'PAID_PLAY' || t.type === 'FREE_REDEEMED') ? `
-                  <button onclick="promptUndoTransaction('${escapeHtml(t.id)}')"
-                    class="px-2.5 py-1.5 rounded-xl bg-white border border-rose-200 text-rose-600 text-[11px] font-extrabold flex items-center gap-1 flex-shrink-0">
-                    ${ICONS.undo}<span>Undo</span>
+      <div class="max-w-lg mx-auto space-y-4">
+        ${renderStaffOfflineBar()}
+
+        ${state.offlineQueue.length > 0 ? `
+          <div class="app-card rounded-3xl p-5 space-y-3 border border-amber-200 bg-amber-50/40">
+            <div class="flex items-center justify-between gap-2">
+              <h2 class="text-sm font-black text-amber-950">Pending Offline Queue (${state.offlineQueue.length})</h2>
+              ${!state.isOffline ? `
+                <button onclick="syncOfflineQueue()" ${state.offlineSyncing ? 'disabled' : ''}
+                  class="px-3 py-1 rounded-xl bg-amber-400 text-slate-950 text-xs font-black">
+                  ${state.offlineSyncing ? 'Syncing...' : 'Sync All Now'}
+                </button>
+              ` : `<span class="text-[11px] font-bold text-amber-800">Waiting for signal</span>`}
+            </div>
+            <div class="space-y-2">
+              ${state.offlineQueue.map(q => `
+                <div class="flex items-center justify-between gap-2 bg-white border border-amber-200 rounded-2xl p-3">
+                  <div class="min-w-0">
+                    <p class="text-xs font-extrabold text-slate-900 truncate">
+                      ${escapeHtml(q.type === 'REGISTER_OFFLINE' ? q.name : q.customerName)}
+                      <span class="font-mono text-indigo-600">(${escapeHtml(q.type === 'REGISTER_OFFLINE' ? q.tempId : q.customerId)})</span>
+                    </p>
+                    <p class="text-[11px] text-slate-500">
+                      ${escapeHtml(q.type)} • ${escapeHtml(q.type === 'REGISTER_OFFLINE' ? 'New Player Walk-in' : q.delta)} • ${escapeHtml(formatShortTime(q.createdAt))}
+                    </p>
+                  </div>
+                  <button onclick="cancelOfflineQueueItem('${escapeHtml(escapeJsArg(q.queueId))}')"
+                    class="px-2.5 py-1.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-600 text-[11px] font-extrabold flex-shrink-0">
+                    Remove
                   </button>
-                ` : ''}
-              </div>
-            `).join('')}
+                </div>
+              `).join('')}
+            </div>
           </div>
-        `}
+        ` : ''}
+
+        <div class="app-card rounded-3xl p-5 space-y-4">
+          <div class="flex items-center justify-between">
+            <h2 class="text-base font-black text-slate-900">My Shift Activity</h2>
+            <button onclick="loadStaffShiftTxns(true)" class="text-xs font-bold text-indigo-600">Refresh</button>
+          </div>
+          ${state.shiftTxns.length === 0 ? `<p class="text-xs text-slate-500 text-center py-6">No transactions recorded in recent shift.</p>` : `
+            <div class="space-y-2">
+              ${state.shiftTxns.map(t => `
+                <div class="flex items-center justify-between gap-2 bg-slate-50 border border-slate-200 rounded-2xl p-3 ${t.undone ? 'opacity-60' : ''}">
+                  <div class="min-w-0">
+                    <p class="text-xs font-extrabold text-slate-900 truncate">
+                      ${escapeHtml(t.customerName)} <span class="font-mono text-indigo-600">(${escapeHtml(t.customerId)})</span>
+                    </p>
+                    <p class="text-[11px] text-slate-500">
+                      ${escapeHtml(t.type)} • ${escapeHtml(t.delta)} • ${escapeHtml(formatShortTime(t.time))}
+                      ${t.undone ? ' • UNDONE' : ''}
+                    </p>
+                  </div>
+                  ${!t.undone && (t.type === 'PAID_PLAY' || t.type === 'FREE_REDEEMED') ? `
+                    <button onclick="promptUndoTransaction('${escapeHtml(t.id)}')"
+                      class="px-2.5 py-1.5 rounded-xl bg-white border border-rose-200 text-rose-600 text-[11px] font-extrabold flex items-center gap-1 flex-shrink-0">
+                      ${ICONS.undo}<span>Undo</span>
+                    </button>
+                  ` : ''}
+                </div>
+              `).join('')}
+            </div>
+          `}
+        </div>
       </div>
     `;
     return;
@@ -3401,6 +4083,7 @@ function renderStaffPortal(root, nav, badge, subtitle) {
 
   root.innerHTML = `
     <div class="max-w-lg mx-auto space-y-4">
+      ${renderStaffOfflineBar()}
       <div class="app-card rounded-3xl p-5 space-y-3">
       <div class="flex items-center justify-between">
         <span class="text-xs font-extrabold uppercase text-slate-500">1. Scan QR or Find Member</span>
@@ -3435,7 +4118,10 @@ function renderStaffPortal(root, nav, badge, subtitle) {
           <div class="flex items-center gap-4 border-b border-slate-200 pb-4">
             <img src="${c.photo}" alt="${escapeHtml(c.name)}" class="w-24 h-24 rounded-2xl object-cover border-2 border-indigo-200 bg-slate-100 flex-shrink-0" />
             <div class="min-w-0 space-y-1">
-              <span class="px-2.5 py-0.5 rounded-full bg-indigo-50 border border-indigo-200 font-mono text-xs font-extrabold text-indigo-700">${escapeHtml(c.id)}</span>
+              <div class="flex flex-wrap items-center gap-1.5">
+                <span class="px-2.5 py-0.5 rounded-full bg-indigo-50 border border-indigo-200 font-mono text-xs font-extrabold text-indigo-700">${escapeHtml(c.id)}</span>
+                ${c.pendingOfflineCount > 0 ? `<span class="px-2 py-0.5 rounded-full bg-amber-100 border border-amber-300 text-[10px] font-black text-amber-900">${c.pendingOfflineCount} Pending Sync</span>` : ''}
+              </div>
               <h3 class="text-lg font-black text-slate-900 truncate">${escapeHtml(c.name)}</h3>
               <p class="text-xs font-mono text-slate-500">${escapeHtml(maskMobile(c.mobile))}</p>
               <p class="text-xs font-extrabold ${(c.bankedFreePlays || 0) > 0 ? 'text-amber-600' : 'text-indigo-600'}">
