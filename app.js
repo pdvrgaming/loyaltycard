@@ -58,8 +58,78 @@ const ICONS = {
   upload: `<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>`,
   search: `<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>`,
   gauge: `<svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 14l4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></svg>`,
-  chevronDown: `<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>`
+  chevronDown: `<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>`,
+  gamepad: `<svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="6" y1="12" x2="10" y2="12"/><line x1="8" y1="10" x2="8" y2="14"/><line x1="15" y1="13" x2="15.01" y2="13"/><line x1="18" y1="11" x2="18.01" y2="11"/><rect x="2" y="6" width="20" height="12" rx="4"/></svg>`
 };
+
+// =========================================================================
+// 1B. VR EXPERIENCE MENU CATALOG (3 Categories, Prices & Age Limits)
+// =========================================================================
+const VR_MENU_CATEGORIES = [
+  {
+    id: '360',
+    title: '360 Experience',
+    rangeLabel: 'Experiences 1–4',
+    price: 100,
+    accent: 'bg-sky-50 text-sky-800 border-sky-200',
+    pillActive: 'bg-sky-600 text-white border-sky-600',
+    ageBanner: 'Age Limits: Henry 4+ • Roller Coaster 6+ • Santa Ride 6+ • Jurassic Park 7+',
+    items: [
+      { id: 'vr-1', num: 1, name: 'Roller Coaster', ageLabel: '6+ Age', strict18: false, image: './images/1 ROLLER OCASTER.jpg' },
+      { id: 'vr-2', num: 2, name: 'Jurassic Park', ageLabel: '7+ Age', strict18: false, image: './images/2 jurassic park.jpg' },
+      { id: 'vr-3', num: 3, name: 'Santa Ride', ageLabel: '6+ Age', strict18: false, image: './images/3 santa ride.jpg' },
+      { id: 'vr-4', num: 4, name: 'Henry', ageLabel: '4+ Age', strict18: false, image: './images/4 henry.jpg' }
+    ]
+  },
+  {
+    id: 'gaming',
+    title: 'Gaming Experience',
+    rangeLabel: 'Experiences 5–11',
+    price: 150,
+    accent: 'bg-indigo-50 text-indigo-800 border-indigo-200',
+    pillActive: 'bg-indigo-600 text-white border-indigo-600',
+    ageBanner: 'Age Limits: Beat Saber 5+ • Zombie Shooting 8+ • Boxing 12+ • Iron Man 14+ • Cricket 15+ • Richie\'s Plank & Horror Strictly 18+',
+    items: [
+      { id: 'vr-5', num: 5, name: 'Beat Saber', ageLabel: '5+ Age', strict18: false, image: './images/5 beat saber.jpg' },
+      { id: 'vr-6', num: 6, name: 'Zombie Shooting', ageLabel: '8+ Age', strict18: false, image: './images/6 zombie shooting.jpg' },
+      { id: 'vr-7', num: 7, name: 'Iron Man', ageLabel: '14+ Age', strict18: false, image: './images/7 iron man.jpg' },
+      { id: 'vr-8', num: 8, name: "Richie's Plank", ageLabel: 'Strictly 18+', strict18: true, image: './images/8 richies plank.jpg' },
+      { id: 'vr-9', num: 9, name: 'Boxing', ageLabel: '18+ Age', strict18: true, image: './images/9 boxing.jpg' },
+      { id: 'vr-10', num: 10, name: 'Horror', ageLabel: 'Strictly 18+', strict18: true, image: './images/10 horror.jpg' },
+      { id: 'vr-11', num: 11, name: 'Cricket', ageLabel: '15+ Age', strict18: false, image: './images/11 cricket.jpg' }
+    ]
+  },
+  {
+    id: 'educational',
+    title: 'Educational',
+    rangeLabel: 'Experiences 12–15',
+    price: 300,
+    accent: 'bg-emerald-50 text-emerald-800 border-emerald-200',
+    pillActive: 'bg-emerald-600 text-white border-emerald-600',
+    ageBanner: 'Age Limits: Solar System 10+ • Ocean Rift (Scuba) 10+ • Mission ISS 18+ • Anatomy 18+',
+    items: [
+      { id: 'vr-12', num: 12, name: 'Solar System', ageLabel: '10+ Age', strict18: false, image: './images/12 solar system.jpg' },
+      { id: 'vr-13', num: 13, name: 'Ocean Rift (Scuba)', ageLabel: '10+ Age', strict18: false, image: './images/13 ocean rift.jpg' },
+      { id: 'vr-14', num: 14, name: 'Mission ISS', ageLabel: '18+ Age', strict18: true, image: './images/14 mission iss.jpg' },
+      { id: 'vr-15', num: 15, name: 'Anatomy', ageLabel: '18+ Age', strict18: true, image: './images/15 anatomy.jpg' }
+    ]
+  }
+];
+
+function getAllMenuItemsFlat() {
+  return VR_MENU_CATEGORIES.flatMap(cat => cat.items.map(it => ({ ...it, categoryTitle: cat.title, price: cat.price })));
+}
+
+function loadSavedMenuSelection() {
+  try {
+    const raw = JSON.parse(localStorage.getItem('pdvr_selected_menu_ids') || '[]');
+    return Array.isArray(raw) ? raw : [];
+  } catch { return []; }
+}
+
+function saveMenuSelection(ids) {
+  try { localStorage.setItem('pdvr_selected_menu_ids', JSON.stringify(ids)); } catch { }
+}
 
 // =========================================================================
 // 2. SECURITY & UTILITY HELPERS
@@ -338,7 +408,9 @@ const state = {
   defaultPlayPrice: 0,
 
   // Customer state
-  customerTab: resolvedMember ? 'CARD' : 'REGISTER', // 'CARD' | 'HISTORY' | 'REFERRALS' | 'REGISTER'
+  customerTab: resolvedMember ? 'CARD' : 'REGISTER', // 'CARD' | 'MENU' | 'HISTORY' | 'REFERRALS' | 'REGISTER'
+  menuCategoryFilter: 'ALL',
+  selectedMenuIds: loadSavedMenuSelection(),
   customerPassId: resolvedMember || '',
   activeCustomer: null,
   pendingReferrals: [],
@@ -2777,6 +2849,45 @@ function renderLoyaltyCard(cust) {
         </div>
       </div>
 
+      <!-- Selected VR Experience Banner / Menu Quick Link -->
+      ${(() => {
+      const selectedItems = getAllMenuItemsFlat().filter(it => state.selectedMenuIds.includes(it.id));
+      if (selectedItems.length > 0) {
+        const totalAmt = selectedItems.reduce((sum, it) => sum + it.price, 0);
+        return `
+            <div class="bg-white border border-indigo-200 rounded-2xl p-3.5 shadow-sm space-y-2">
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-[11px] font-black uppercase tracking-wider text-indigo-700">Selected VR Play (${selectedItems.length})</span>
+                <div class="flex items-center gap-2">
+                  <span class="px-2 py-0.5 rounded-lg bg-indigo-50 text-indigo-700 text-xs font-black">Rs. ${totalAmt}</span>
+                  <button onclick="state.customerTab='MENU'; render();" class="text-[11px] font-extrabold text-indigo-600 underline">Change</button>
+                </div>
+              </div>
+              <div class="flex flex-wrap gap-1.5">
+                ${selectedItems.map(it => `
+                  <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-slate-50 border border-slate-200 text-[11px] font-bold text-slate-800">
+                    ${escapeHtml(it.name)} <span class="text-slate-500">(Rs. ${it.price} • ${escapeHtml(it.ageLabel)})</span>
+                  </span>
+                `).join('')}
+              </div>
+            </div>
+          `;
+      }
+      return `
+          <button onclick="state.customerTab='MENU'; render();"
+            class="w-full bg-white border border-indigo-200 hover:border-indigo-400 rounded-2xl p-3.5 shadow-sm flex items-center justify-between gap-3 text-left transition">
+            <div class="flex items-center gap-3">
+              <span class="w-9 h-9 rounded-xl vr-gradient text-white flex items-center justify-center flex-shrink-0">${ICONS.gamepad}</span>
+              <div>
+                <p class="text-xs font-black text-slate-900">Choose Your VR Experience</p>
+                <p class="text-[11px] text-slate-500">360 (Rs. 100) • Gaming (Rs. 150) • Educational (Rs. 300)</p>
+              </div>
+            </div>
+            <span class="px-2.5 py-1 rounded-xl bg-indigo-50 text-indigo-700 text-[11px] font-black flex-shrink-0">VR Menu</span>
+          </button>
+        `;
+    })()}
+
       <!-- Two Clean Bottom Action Tiles (Apple Wallet Style) -->
       <div class="grid grid-cols-2 gap-3">
         <button onclick="shareWhatsApp('${escapeHtml(escapeJsArg(cust.id))}')"
@@ -2838,7 +2949,7 @@ function renderRegistrationForm(isSelfRegister) {
 
       <div>
         <label class="text-xs font-bold text-slate-700 block mb-1">Mobile Number *</label>
-        <input id="reg-mobile" type="tel" required placeholder="10-digit mobile number"
+        <input id="reg-mobile" type="tel" required placeholder="Enter a valid mobile/*  */ no. to log in the PDVR Pass."
           class="w-full bg-slate-50 border border-slate-300 rounded-xl px-4 py-3 text-sm focus:outline-none focus:border-indigo-500 focus:bg-white" />
       </div>
 
@@ -2862,51 +2973,174 @@ function renderRegistrationForm(isSelfRegister) {
   `;
 }
 
+window.toggleMenuSelection = (itemId) => {
+  const idx = state.selectedMenuIds.indexOf(itemId);
+  if (idx >= 0) {
+    state.selectedMenuIds = state.selectedMenuIds.filter(id => id !== itemId);
+  } else {
+    state.selectedMenuIds = [...state.selectedMenuIds, itemId];
+  }
+  saveMenuSelection(state.selectedMenuIds);
+  render();
+};
+
+window.clearMenuSelection = () => {
+  state.selectedMenuIds = [];
+  saveMenuSelection([]);
+  render();
+};
+
+function renderVRMenu(cust) {
+  const filter = state.menuCategoryFilter || 'ALL';
+  const visibleCats = filter === 'ALL' ? VR_MENU_CATEGORIES : VR_MENU_CATEGORIES.filter(c => c.id === filter);
+  const selectedItems = getAllMenuItemsFlat().filter(it => state.selectedMenuIds.includes(it.id));
+  const totalSelectedPrice = selectedItems.reduce((sum, it) => sum + it.price, 0);
+
+  return `
+    <div class="max-w-md mx-auto space-y-4">
+      <div class="app-card rounded-3xl p-4 space-y-3">
+        <div class="flex items-center justify-between gap-2">
+          <div>
+            <h2 class="text-base font-black text-slate-900">PDVR Experience Menu</h2>
+            <p class="text-[11px] text-slate-500">Pick your VR experiences &amp; show your pass at the booth.</p>
+          </div>
+          <span class="px-2.5 py-1 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px] font-black flex-shrink-0">15 Games</span>
+        </div>
+
+        <div class="grid grid-cols-4 gap-1.5">
+          <button onclick="state.menuCategoryFilter='ALL'; render();"
+            class="py-2 px-1.5 rounded-xl text-[10px] font-extrabold border transition ${filter === 'ALL' ? 'bg-slate-900 text-white border-slate-900' : 'bg-slate-50 text-slate-600 border-slate-200'}">
+            All (15)
+          </button>
+          ${VR_MENU_CATEGORIES.map(cat => `
+            <button onclick="state.menuCategoryFilter='${cat.id}'; render();"
+              class="py-2 px-1 rounded-xl text-[10px] font-extrabold border transition ${filter === cat.id ? cat.pillActive : 'bg-slate-50 text-slate-600 border-slate-200'}">
+              ${cat.id === '360' ? '360' : cat.id === 'gaming' ? 'Gaming' : 'Edu'} ₹${cat.price}
+            </button>
+          `).join('')}
+        </div>
+
+        ${selectedItems.length > 0 ? `
+          <div class="rounded-2xl bg-indigo-50 border border-indigo-200 p-3 space-y-2">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-xs font-black text-indigo-900">${selectedItems.length} Selected • Total Rs. ${totalSelectedPrice}</span>
+              <div class="flex items-center gap-2">
+                <button onclick="clearMenuSelection()" class="text-[11px] font-bold text-rose-600">Clear</button>
+                <button onclick="state.customerTab='${cust ? 'CARD' : 'REGISTER'}'; render();"
+                  class="px-2.5 py-1 rounded-lg vr-gradient text-white text-[11px] font-black">
+                  ${cust ? 'Show on Card' : 'Create Pass'}
+                </button>
+              </div>
+            </div>
+            <div class="flex flex-wrap gap-1.5">
+              ${selectedItems.map(it => `
+                <button onclick="toggleMenuSelection('${it.id}')"
+                  class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-white border border-indigo-200 text-[10px] font-bold text-slate-800">
+                  <span>${escapeHtml(it.name)}</span>
+                  <span class="text-rose-600 font-black">x</span>
+                </button>
+              `).join('')}
+            </div>
+          </div>
+        ` : ''}
+      </div>
+
+      ${visibleCats.map(cat => `
+        <div class="app-card rounded-3xl p-4 space-y-3">
+          <div class="flex items-center justify-between gap-2">
+            <h3 class="text-sm font-black text-slate-900">${escapeHtml(cat.title)}</h3>
+            <span class="px-3 py-1 rounded-xl border text-xs font-black ${cat.accent}">
+              Rs. ${cat.price} / play
+            </span>
+          </div>
+
+          <div class="grid grid-cols-2 gap-2.5">
+            ${cat.items.map(it => {
+    const isSelected = state.selectedMenuIds.includes(it.id);
+    return `
+                <div class="rounded-2xl overflow-hidden border transition flex flex-col justify-between ${isSelected ? 'border-indigo-600 ring-2 ring-indigo-500/30 bg-indigo-50/30' : 'border-slate-200 bg-white'}">
+                  <div>
+                    <div class="px-2.5 py-1.5 flex items-center justify-end border-b border-slate-100 bg-slate-50">
+                      <span class="px-2 py-0.5 rounded-full text-[9px] font-black ${it.strict18 ? 'bg-rose-100 text-rose-700 border border-rose-200' : 'bg-amber-100 text-amber-800'}">
+                        ${escapeHtml(it.ageLabel)}
+                      </span>
+                    </div>
+                    <div class="aspect-[16/10] bg-slate-100 overflow-hidden">
+                      <img src="${encodeURI(it.image)}" alt="${escapeHtml(it.name)}" loading="lazy" class="w-full h-full object-cover" />
+                    </div>
+                    <div class="p-2.5 pb-1.5">
+                      <p class="text-xs font-black text-slate-900 leading-snug">${escapeHtml(it.name)}</p>
+                      <p class="text-[10px] font-bold text-indigo-600 mt-0.5">Rs. ${cat.price}</p>
+                    </div>
+                  </div>
+                  <div class="px-2.5 pb-2.5">
+                    <button type="button" onclick="toggleMenuSelection('${it.id}')"
+                      class="w-full py-1.5 rounded-xl text-[11px] font-extrabold border transition flex items-center justify-center gap-1 ${isSelected ? 'vr-gradient text-white border-transparent shadow-sm' : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-indigo-300'}">
+                      ${isSelected ? `${ICONS.check}<span>Selected</span>` : `<span>Select</span>`}
+                    </button>
+                  </div>
+                </div>
+              `;
+  }).join('')}
+          </div>
+        </div>
+      `).join('')}
+    </div>
+  `;
+}
+
 function renderCustomerPortal(root, nav, badge, subtitle) {
   if (badge) {
     badge.textContent = 'Member Pass';
     badge.className = 'px-2.5 py-1 rounded-full text-[11px] font-extrabold bg-indigo-50 text-indigo-700 border border-indigo-200';
   }
-  if (subtitle) subtitle.textContent = 'Digital Loyalty Card & Referrals';
+  if (subtitle) subtitle.textContent = 'Digital Loyalty Card & VR Menu';
 
   const cust = state.activeCustomer;
   nav.classList.remove('hidden');
   nav.innerHTML = `
-    <div class="max-w-md mx-auto grid grid-cols-4 gap-1 px-2 pt-1.5">
+    <div class="max-w-md mx-auto grid grid-cols-5 gap-0.5 px-1.5 pt-1.5">
       ${[
       ['CARD', 'My Card', ICONS.card],
+      ['MENU', 'VR Menu', ICONS.gamepad],
       ['HISTORY', 'History', ICONS.history],
       ['REFERRALS', 'Referrals', ICONS.users],
       ['REGISTER', 'New Pass', ICONS.userPlus]
     ].map(([tab, label, icon]) => `
         <button onclick="state.customerTab='${tab}'; render();"
-          class="flex flex-col items-center py-1.5 rounded-xl text-[11px] font-bold transition ${state.customerTab === tab ? 'text-indigo-600 bg-indigo-50' : 'text-slate-500'
+          class= "flex flex-col items-center py-1.5 rounded-xl text-[10px] font-bold transition ${state.customerTab === tab ? 'text-indigo-600 bg-indigo-50' : 'text-slate-500'
       }">
-          ${icon}<span class="mt-0.5">${label}</span>
+          ${icon}<span class="mt-0.5 truncate max-w-full">${label}</span>
         </button>
-      `).join('')}
-    </div>
+      `).join('')
+}
+    </div >
   `;
+
+  if (state.customerTab === 'MENU') {
+    root.innerHTML = renderVRMenu(cust);
+    return;
+  }
 
   if (state.customerTab === 'REGISTER') {
     root.innerHTML = `
-      ${renderAuthErrorBanner()}
-      ${renderRegistrationForm(true)}
-      <div class="text-center mt-6 pb-4 space-y-3">
-        <div>${renderBottomInstallLink()}</div>
-        <div class="text-[11px] font-semibold text-slate-400 space-x-3">
-          <button onclick="switchPortal('STAFF')" class="hover:text-slate-600">Staff Login</button>
-          <span>•</span>
-          <button onclick="switchPortal('ADMIN')" class="hover:text-slate-600">Admin Login</button>
-        </div>
-      </div>
-    `;
+      ${ renderAuthErrorBanner() }
+      ${ renderRegistrationForm(true) }
+<div class="text-center mt-6 pb-4 space-y-3">
+  <div>${renderBottomInstallLink()}</div>
+  <div class="text-[11px] font-semibold text-slate-400 space-x-3">
+    <button onclick="switchPortal('STAFF')" class="hover:text-slate-600">Staff Login</button>
+    <span>•</span>
+    <button onclick="switchPortal('ADMIN')" class="hover:text-slate-600">Admin Login</button>
+  </div>
+</div>
+`;
     return;
   }
 
   if (!cust) {
     root.innerHTML = `
-      ${renderAuthErrorBanner()}
+      ${ renderAuthErrorBanner() }
       <form onsubmit="customerSignIn(event)" class="max-w-md mx-auto app-card rounded-3xl p-6 space-y-4 mt-4">
         <div>
           <h2 class="text-lg font-black text-slate-900">Sign In to Your Loyalty Card</h2>
@@ -2934,7 +3168,7 @@ function renderCustomerPortal(root, nav, badge, subtitle) {
           <button onclick="switchPortal('ADMIN')" class="hover:text-slate-600">Admin Login</button>
         </div>
       </div>
-    `;
+`;
     return;
   }
 
@@ -2943,7 +3177,7 @@ function renderCustomerPortal(root, nav, badge, subtitle) {
   } else if (state.customerTab === 'HISTORY') {
     const hist = cust.recentHistory || [];
     root.innerHTML = `
-      <div class="max-w-md mx-auto app-card rounded-3xl p-5 space-y-4">
+  < div class="max-w-md mx-auto app-card rounded-3xl p-5 space-y-4" >
         <div class="flex items-center justify-between">
           <h2 class="text-base font-black text-slate-900">Gaming & Stamp History</h2>
           <span class="text-xs font-bold text-indigo-600">${cust.paidPlays || 0} Paid Plays</span>
@@ -2958,7 +3192,8 @@ function renderCustomerPortal(root, nav, badge, subtitle) {
             <p class="text-xl font-black text-amber-700 mt-0.5">${cust.freeRedeemed || 0}</p>
           </div>
         </div>
-        ${hist.length === 0 ? `<p class="text-xs text-slate-500 text-center py-6">No plays recorded yet.</p>` : `
+        ${
+  hist.length === 0 ? `<p class="text-xs text-slate-500 text-center py-6">No plays recorded yet.</p>` : `
           <div class="space-y-2">
             ${hist.map(h => `
               <div class="flex items-center justify-between bg-slate-50 border border-slate-200 rounded-2xl p-3">
@@ -2971,8 +3206,8 @@ function renderCustomerPortal(root, nav, badge, subtitle) {
             `).join('')}
           </div>
         `}
-      </div>
-    `;
+      </div >
+  `;
   } else if (state.customerTab === 'REFERRALS') {
     loadMyPendingReferrals(cust.id);
     const qualifiedRefs = cust.referralsList || [];
@@ -2980,10 +3215,10 @@ function renderCustomerPortal(root, nav, badge, subtitle) {
     const pendingOnly = (state.pendingReferrals || []).filter(p => !qualifiedIds.has(p.refereeId));
     const refs = [...pendingOnly, ...qualifiedRefs];
     const { cycleClaimed, cycleCount } = getEffectiveCycleStatus(cust);
-    const inviteUrl = getPortalUrl(`ref=${cust.id}`);
+    const inviteUrl = getPortalUrl(`ref = ${ cust.id } `);
 
     root.innerHTML = `
-      <div class="max-w-md mx-auto space-y-4">
+  < div class="max-w-md mx-auto space-y-4" >
         <div class="app-card rounded-3xl p-5 space-y-3">
           <div class="flex items-center justify-between">
             <h2 class="text-base font-black text-slate-900">3-Friend Referral Bonus</h2>
@@ -3030,8 +3265,8 @@ function renderCustomerPortal(root, nav, badge, subtitle) {
             </div>
           `}
         </div>
-      </div>
-    `;
+      </div >
+  `;
   }
 }
 
@@ -3048,25 +3283,27 @@ function renderStaffPortal(root, nav, badge, subtitle) {
     return;
   }
 
-  if (subtitle) subtitle.textContent = `${state.staffProfile.displayName} (${state.staffProfile.staffId}) • v10`;
+  if (subtitle) subtitle.textContent = `${ state.staffProfile.displayName } (${ state.staffProfile.staffId }) • v10`;
   nav.classList.remove('hidden');
   nav.innerHTML = `
-    <div class="max-w-md mx-auto grid grid-cols-4 gap-1 px-2 pt-1.5">
-      ${[
-      ['SCAN', 'Scan', ICONS.qr],
-      ['REGISTER', 'Register', ICONS.userPlus],
-      ['SHIFT', 'My Shift', ICONS.history]
-    ].map(([tab, label, icon]) => `
+  < div class="max-w-md mx-auto grid grid-cols-4 gap-1 px-2 pt-1.5" >
+    ${
+      [
+        ['SCAN', 'Scan', ICONS.qr],
+        ['REGISTER', 'Register', ICONS.userPlus],
+        ['SHIFT', 'My Shift', ICONS.history]
+      ].map(([tab, label, icon]) => `
         <button onclick="switchStaffTab('${tab}')"
           class="flex flex-col items-center py-1.5 rounded-xl text-[11px] font-bold transition ${state.staffTab === tab ? 'text-indigo-600 bg-indigo-50' : 'text-slate-500'
-      }">
+        }">
           ${icon}<span class="mt-0.5">${label}</span>
         </button>
-      `).join('')}
-      <button onclick="handleSignOut()" class="flex flex-col items-center py-1.5 rounded-xl text-[11px] font-bold text-rose-600">
-        ${ICONS.logout}<span class="mt-0.5">Sign Out</span>
-      </button>
-    </div>
+      `).join('')
+}
+<button onclick="handleSignOut()" class="flex flex-col items-center py-1.5 rounded-xl text-[11px] font-bold text-rose-600">
+  ${ICONS.logout}<span class="mt-0.5">Sign Out</span>
+</button>
+    </div >
   `;
 
   if (state.staffTab === 'REGISTER') {
@@ -3077,12 +3314,13 @@ function renderStaffPortal(root, nav, badge, subtitle) {
   if (state.staffTab === 'SHIFT') {
     if (!state.shiftLoaded) loadStaffShiftTxns();
     root.innerHTML = `
-      <div class="max-w-lg mx-auto app-card rounded-3xl p-5 space-y-4">
-        <div class="flex items-center justify-between">
-          <h2 class="text-base font-black text-slate-900">My Shift Activity</h2>
-          <button onclick="loadStaffShiftTxns(true)" class="text-xs font-bold text-indigo-600">Refresh</button>
-        </div>
-        ${state.shiftTxns.length === 0 ? `<p class="text-xs text-slate-500 text-center py-6">No transactions recorded in recent shift.</p>` : `
+  < div class="max-w-lg mx-auto app-card rounded-3xl p-5 space-y-4" >
+    <div class="flex items-center justify-between">
+      <h2 class="text-base font-black text-slate-900">My Shift Activity</h2>
+      <button onclick="loadStaffShiftTxns(true)" class="text-xs font-bold text-indigo-600">Refresh</button>
+    </div>
+        ${
+  state.shiftTxns.length === 0 ? `<p class="text-xs text-slate-500 text-center py-6">No transactions recorded in recent shift.</p>` : `
           <div class="space-y-2">
             ${state.shiftTxns.map(t => `
               <div class="flex items-center justify-between gap-2 bg-slate-50 border border-slate-200 rounded-2xl p-3 ${t.undone ? 'opacity-60' : ''}">
@@ -3105,8 +3343,8 @@ function renderStaffPortal(root, nav, badge, subtitle) {
             `).join('')}
           </div>
         `}
-      </div>
-    `;
+      </div >
+  `;
     return;
   }
 
@@ -3115,37 +3353,38 @@ function renderStaffPortal(root, nav, badge, subtitle) {
   const isVerified = Boolean(state.verifiedToken);
 
   root.innerHTML = `
-    <div class="max-w-lg mx-auto space-y-4">
-      <div class="app-card rounded-3xl p-5 space-y-3">
-        <div class="flex items-center justify-between">
-          <span class="text-xs font-extrabold uppercase text-slate-500">1. Scan QR or Find Member</span>
-          <button onclick="toggleCameraQRScanner()"
-            class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-extrabold ${state.qrScannerRunning ? 'bg-rose-600 text-white' : 'bg-indigo-50 text-indigo-700 border border-indigo-200'
+  < div class="max-w-lg mx-auto space-y-4" >
+    <div class="app-card rounded-3xl p-5 space-y-3">
+      <div class="flex items-center justify-between">
+        <span class="text-xs font-extrabold uppercase text-slate-500">1. Scan QR or Find Member</span>
+        <button onclick="toggleCameraQRScanner()"
+          class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-extrabold ${state.qrScannerRunning ? 'bg-rose-600 text-white' : 'bg-indigo-50 text-indigo-700 border border-indigo-200'
     }">
-            ${ICONS.camera}<span>${state.qrScannerRunning ? 'Stop Camera' : 'Scan QR'}</span>
-          </button>
-        </div>
+          ${ICONS.camera}<span>${state.qrScannerRunning ? 'Stop Camera' : 'Scan QR'}</span>
+        </button>
+      </div>
 
-        ${state.qrScannerRunning ? `
+      ${state.qrScannerRunning ? `
           <div class="rounded-2xl overflow-hidden border-2 border-indigo-500 bg-black">
             <div id="qr-reader" class="w-full"></div>
           </div>
         ` : ''}
 
-        <div class="flex gap-2">
-          <input id="staff-search-input" type="text" value="${escapeHtml(c ? c.id : 'PDVR-')}"
-            oninput="formatLoyaltyInput(this)"
-            onkeydown="if(event.key==='Enter') lookupCustomerForStaff()"
-            placeholder="Member ID or Mobile"
-            class="flex-1 bg-slate-50 border border-slate-300 rounded-xl px-4 py-3 text-sm font-mono font-bold focus:outline-none focus:border-indigo-500 focus:bg-white" />
-          <button onclick="lookupCustomerForStaff()" ${state.busy ? 'disabled' : ''}
-            class="px-5 py-3 rounded-xl bg-slate-900 text-white font-black text-sm">
-            Find
-          </button>
-        </div>
+      <div class="flex gap-2">
+        <input id="staff-search-input" type="text" value="${escapeHtml(c ? c.id : 'PDVR-')}"
+          oninput="formatLoyaltyInput(this)"
+          onkeydown="if(event.key==='Enter') lookupCustomerForStaff()"
+          placeholder="Member ID or Mobile"
+          class="flex-1 bg-slate-50 border border-slate-300 rounded-xl px-4 py-3 text-sm font-mono font-bold focus:outline-none focus:border-indigo-500 focus:bg-white" />
+        <button onclick="lookupCustomerForStaff()" ${state.busy ? 'disabled' : ''}
+          class="px-5 py-3 rounded-xl bg-slate-900 text-white font-black text-sm">
+          Find
+        </button>
       </div>
+    </div>
 
-      ${c ? `
+      ${
+  c ? `
         <div class="app-card rounded-3xl p-5 space-y-4 animate-pop">
           <div class="flex items-center gap-4 border-b border-slate-200 pb-4">
             <img src="${c.photo}" alt="${escapeHtml(c.name)}" class="w-24 h-24 rounded-2xl object-cover border-2 border-indigo-200 bg-slate-100 flex-shrink-0" />
@@ -3164,12 +3403,12 @@ function renderStaffPortal(root, nav, badge, subtitle) {
             <div class="grid grid-cols-2 gap-2.5">
               <button onclick="verifyCustomerPhoto()"
                 class="py-3 rounded-2xl font-extrabold text-sm border flex items-center justify-center gap-1.5 ${isVerified ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-emerald-50 text-emerald-700 border-emerald-200'
-      }">
+    }">
                 ${ICONS.check}<span>Verify</span>
               </button>
               <button onclick="rejectCustomerPhoto()"
                 class="py-3 rounded-2xl font-extrabold text-sm border flex items-center justify-center gap-1.5 ${state.rejected ? 'bg-rose-600 text-white border-rose-600' : 'bg-rose-50 text-rose-700 border-rose-200'
-      }">
+    }">
                 ${ICONS.x}<span>Reject</span>
               </button>
             </div>
@@ -3184,7 +3423,7 @@ function renderStaffPortal(root, nav, badge, subtitle) {
               </button>
               <button onclick="redeemFreePlay()" ${(c.bankedFreePlays || 0) > 0 && !state.busy ? '' : 'disabled'}
                 class="py-3.5 rounded-2xl font-black text-sm flex items-center justify-center gap-1.5 ${(c.bankedFreePlays || 0) > 0 ? 'bg-amber-400 text-slate-950 shadow-md' : 'bg-slate-200 text-slate-400 cursor-not-allowed'
-      }">
+    }">
                 ${ICONS.gift}<span>Redeem Free Play</span>
               </button>
             </div>
@@ -3196,7 +3435,7 @@ function renderStaffPortal(root, nav, badge, subtitle) {
           <p class="text-xs mt-1">Scan a player's QR code or enter their Member ID / Mobile number above.</p>
         </div>
       `}
-    </div>
+    </div >
   `;
 }
 
@@ -3219,25 +3458,27 @@ function renderAdminPortal(root, nav, badge, subtitle) {
     return;
   }
 
-  if (subtitle) subtitle.textContent = `${state.staffProfile.displayName} • Management • v10`;
+  if (subtitle) subtitle.textContent = `${ state.staffProfile.displayName } • Management • v10`;
   nav.classList.remove('hidden');
   nav.innerHTML = `
-    <div class="max-w-2xl mx-auto grid grid-cols-6 gap-0.5 px-1.5 pt-1.5">
-      ${[
-      ['OVERVIEW', 'Reports', ICONS.chart],
-      ['MEMBERS', 'Members', ICONS.users],
-      ['STAFF', 'Staff', ICONS.shield],
-      ['ACTIVITY', 'Activity', ICONS.history],
-      ['USAGE', 'Usage', ICONS.gauge],
-      ['SETTINGS', 'Setup', ICONS.settings]
-    ].map(([tab, label, icon]) => `
+  < div class="max-w-2xl mx-auto grid grid-cols-6 gap-0.5 px-1.5 pt-1.5" >
+    ${
+      [
+        ['OVERVIEW', 'Reports', ICONS.chart],
+        ['MEMBERS', 'Members', ICONS.users],
+        ['STAFF', 'Staff', ICONS.shield],
+        ['ACTIVITY', 'Activity', ICONS.history],
+        ['USAGE', 'Usage', ICONS.gauge],
+        ['SETTINGS', 'Setup', ICONS.settings]
+      ].map(([tab, label, icon]) => `
         <button onclick="switchAdminTab('${tab}')"
           class="flex flex-col items-center py-1.5 rounded-xl text-[10px] font-bold transition ${state.adminTab === tab ? 'text-indigo-600 bg-indigo-50' : 'text-slate-500'
-      }">
+        }">
           ${icon}<span class="mt-0.5">${label}</span>
         </button>
-      `).join('')}
-    </div>
+      `).join('')
+}
+    </div >
   `;
 
   if (state.adminTab === 'OVERVIEW') {
@@ -3250,7 +3491,7 @@ function renderAdminPortal(root, nav, badge, subtitle) {
     const weekPlays = daily.reduce((acc, d) => acc + (d.paidPlays || 0), 0);
 
     root.innerHTML = `
-      <div class="space-y-4">
+  < div class="space-y-4" >
         <div class="flex items-center justify-between">
           <h2 class="text-base font-black text-slate-900">Business Overview</h2>
           <button onclick="loadAdminOverview(true)" class="text-xs font-bold text-indigo-600">Refresh</button>
@@ -3320,15 +3561,15 @@ function renderAdminPortal(root, nav, badge, subtitle) {
             </div>
           `}
         </div>
-      </div>
-    `;
+      </div >
+  `;
     return;
   }
 
   if (state.adminTab === 'MEMBERS') {
     if (!state.adminMembersLoaded) window.loadAdminMembers(true);
     root.innerHTML = `
-      <div class="space-y-4">
+  < div class="space-y-4" >
         <form onsubmit="searchAdminMembers(event)" class="app-card rounded-3xl p-4 flex gap-2">
           <input id="admin-member-search" type="text" value="${escapeHtml(state.adminMembersSearch)}" placeholder="First, middle, last name, phone, or ID"
             class="flex-1 bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:border-indigo-500" />
@@ -3365,15 +3606,15 @@ function renderAdminPortal(root, nav, badge, subtitle) {
             </button>
           ` : ''}
         </div>
-      </div>
-    `;
+      </div >
+  `;
     return;
   }
 
   if (state.adminTab === 'STAFF') {
     if (!state.adminStaffLoaded) window.loadAdminStaff(true);
     root.innerHTML = `
-      <div class="space-y-4">
+  < div class="space-y-4" >
         <form onsubmit="createStaffAccount(event)" class="app-card rounded-3xl p-5 space-y-3">
           <h3 class="text-sm font-black text-slate-900">Create Staff Login</h3>
           <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
@@ -3411,8 +3652,8 @@ function renderAdminPortal(root, nav, badge, subtitle) {
             `).join('')}
           </div>
         </div>
-      </div>
-    `;
+      </div >
+  `;
     return;
   }
 
@@ -3438,7 +3679,7 @@ function renderAdminPortal(root, nav, badge, subtitle) {
       ? `https://console.firebase.google.com/project/${activeFirebaseConfig.projectId}/usage`
       : 'https://console.firebase.google.com/';
 
-    root.innerHTML = `
+root.innerHTML = `
       <div class="space-y-4">
         <div class="flex items-center justify-between gap-2">
           <div>
@@ -3497,42 +3738,42 @@ function renderAdminPortal(root, nav, badge, subtitle) {
         </div>
       </div>
     `;
-    return;
+return;
   }
 
-  if (state.adminTab === 'ACTIVITY') {
-    if (!state.adminTxnsLoaded) window.loadAdminTxns(true);
-    const staffCounts = {};
-    state.adminTxns.filter(t => !t.undone && (t.type === 'PAID_PLAY' || t.type === 'FREE_REDEEMED')).forEach(t => {
-      const key = t.staffId || 'UNKNOWN';
-      if (!staffCounts[key]) staffCounts[key] = { name: t.staffName || key, paid: 0, free: 0 };
-      if (t.type === 'PAID_PLAY') staffCounts[key].paid += 1;
-      else staffCounts[key].free += 1;
-    });
-    const staffSummaryRows = Object.entries(staffCounts);
+if (state.adminTab === 'ACTIVITY') {
+  if (!state.adminTxnsLoaded) window.loadAdminTxns(true);
+  const staffCounts = {};
+  state.adminTxns.filter(t => !t.undone && (t.type === 'PAID_PLAY' || t.type === 'FREE_REDEEMED')).forEach(t => {
+    const key = t.staffId || 'UNKNOWN';
+    if (!staffCounts[key]) staffCounts[key] = { name: t.staffName || key, paid: 0, free: 0 };
+    if (t.type === 'PAID_PLAY') staffCounts[key].paid += 1;
+    else staffCounts[key].free += 1;
+  });
+  const staffSummaryRows = Object.entries(staffCounts);
 
-    // Group transactions by Loyalty Card (customerId) for collapsible card view
-    const groupedMap = new Map();
-    state.adminTxns.forEach(t => {
-      const cid = t.customerId || 'UNKNOWN';
-      if (!groupedMap.has(cid)) {
-        groupedMap.set(cid, {
-          customerId: cid,
-          customerName: t.customerName || cid,
-          latestTime: t.time,
-          paidCount: 0,
-          freeCount: 0,
-          txns: []
-        });
-      }
-      const g = groupedMap.get(cid);
-      g.txns.push(t);
-      if (!t.undone && t.type === 'PAID_PLAY') g.paidCount += 1;
-      if (!t.undone && t.type === 'FREE_REDEEMED') g.freeCount += 1;
-    });
-    const cardGroups = Array.from(groupedMap.values());
+  // Group transactions by Loyalty Card (customerId) for collapsible card view
+  const groupedMap = new Map();
+  state.adminTxns.forEach(t => {
+    const cid = t.customerId || 'UNKNOWN';
+    if (!groupedMap.has(cid)) {
+      groupedMap.set(cid, {
+        customerId: cid,
+        customerName: t.customerName || cid,
+        latestTime: t.time,
+        paidCount: 0,
+        freeCount: 0,
+        txns: []
+      });
+    }
+    const g = groupedMap.get(cid);
+    g.txns.push(t);
+    if (!t.undone && t.type === 'PAID_PLAY') g.paidCount += 1;
+    if (!t.undone && t.type === 'FREE_REDEEMED') g.freeCount += 1;
+  });
+  const cardGroups = Array.from(groupedMap.values());
 
-    root.innerHTML = `
+  root.innerHTML = `
       <div class="space-y-4">
         ${staffSummaryRows.length > 0 ? `
           <div class="app-card rounded-3xl p-5 space-y-2.5">
@@ -3572,8 +3813,8 @@ function renderAdminPortal(root, nav, badge, subtitle) {
           ${cardGroups.length === 0 ? `<p class="text-xs text-slate-500 text-center py-6">No transactions recorded yet.</p>` : `
             <div class="space-y-2.5">
               ${cardGroups.map(g => {
-      const isOpen = Boolean(state.expandedActivityCards[g.customerId]);
-      return `
+    const isOpen = Boolean(state.expandedActivityCards[g.customerId]);
+    return `
                   <div class="rounded-2xl border ${isOpen ? 'border-indigo-300 bg-indigo-50/20' : 'border-slate-200 bg-slate-50'} overflow-hidden">
                     <button type="button" onclick="toggleActivityCard('${escapeHtml(escapeJsArg(g.customerId))}')"
                       class="w-full p-3.5 flex items-center justify-between gap-2 text-left hover:bg-slate-100/70 transition">
@@ -3613,24 +3854,24 @@ function renderAdminPortal(root, nav, badge, subtitle) {
                     ` : ''}
                   </div>
                 `;
-    }).join('')}
+  }).join('')}
             </div>
             ${state.adminTxnsCursor ? `<button onclick="loadAdminTxns(false)" class="w-full py-2.5 rounded-xl bg-slate-100 text-slate-700 text-xs font-extrabold">Load More Transactions</button>` : ''}
           `}
         </div>
       </div>
     `;
-    return;
-  }
+  return;
+}
 
-  // SETTINGS / QR / BACKUP
-  const customerUrl = getPortalUrl('');
-  const staffUrl = getPortalUrl('staff');
-  const adminUrl = getPortalUrl('admin');
-  renderRealQR('qr-portal-customer', customerUrl, 180);
-  renderRealQR('qr-portal-staff', staffUrl, 180);
+// SETTINGS / QR / BACKUP
+const customerUrl = getPortalUrl('');
+const staffUrl = getPortalUrl('staff');
+const adminUrl = getPortalUrl('admin');
+renderRealQR('qr-portal-customer', customerUrl, 180);
+renderRealQR('qr-portal-staff', staffUrl, 180);
 
-  root.innerHTML = `
+root.innerHTML = `
     <div class="space-y-4">
       <div class="app-card rounded-3xl p-5 space-y-4">
         <div>
