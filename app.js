@@ -522,6 +522,7 @@ if ('serviceWorker' in navigator) {
 }
 
 window.addEventListener('beforeinstallprompt', (e) => {
+  if (state.role !== 'CUSTOMER') return;
   e.preventDefault();
   deferredInstallPrompt = e;
   const btn = document.getElementById('pwa-install-btn');
@@ -3159,13 +3160,12 @@ function renderCustomerPortal(root, nav, badge, subtitle) {
       ['REGISTER', 'New Pass', ICONS.userPlus]
     ].map(([tab, label, icon]) => `
         <button onclick="state.customerTab='${tab}'; render();"
-          class= "flex flex-col items-center py-1.5 rounded-xl text-[10px] font-bold transition ${state.customerTab === tab ? 'text-indigo-600 bg-indigo-50' : 'text-slate-500'
+          class="flex flex-col items-center py-1.5 rounded-xl text-[10px] font-bold transition ${state.customerTab === tab ? 'text-indigo-600 bg-indigo-50' : 'text-slate-500'
       }">
           ${icon}<span class="mt-0.5 truncate max-w-full">${label}</span>
         </button>
-      `).join('')
-    }
-    </div >
+      `).join('')}
+    </div>
   `;
 
   if (state.customerTab === 'MENU') {
@@ -3228,7 +3228,7 @@ function renderCustomerPortal(root, nav, badge, subtitle) {
   } else if (state.customerTab === 'HISTORY') {
     const hist = cust.recentHistory || [];
     root.innerHTML = `
-  < div class="max-w-md mx-auto app-card rounded-3xl p-5 space-y-4" >
+      <div class="max-w-md mx-auto app-card rounded-3xl p-5 space-y-4">
         <div class="flex items-center justify-between">
           <h2 class="text-base font-black text-slate-900">Gaming & Stamp History</h2>
           <span class="text-xs font-bold text-indigo-600">${cust.paidPlays || 0} Paid Plays</span>
@@ -3256,8 +3256,8 @@ function renderCustomerPortal(root, nav, badge, subtitle) {
             `).join('')}
           </div>
         `}
-      </div >
-  `;
+      </div>
+    `;
   } else if (state.customerTab === 'REFERRALS') {
     loadMyPendingReferrals(cust.id);
     const qualifiedRefs = cust.referralsList || [];
@@ -3265,10 +3265,10 @@ function renderCustomerPortal(root, nav, badge, subtitle) {
     const pendingOnly = (state.pendingReferrals || []).filter(p => !qualifiedIds.has(p.refereeId));
     const refs = [...pendingOnly, ...qualifiedRefs];
     const { cycleClaimed, cycleCount } = getEffectiveCycleStatus(cust);
-    const inviteUrl = getPortalUrl(`ref = ${cust.id} `);
+    const inviteUrl = getPortalUrl(`ref=${cust.id}`);
 
     root.innerHTML = `
-  < div class="max-w-md mx-auto space-y-4" >
+      <div class="max-w-md mx-auto space-y-4">
         <div class="app-card rounded-3xl p-5 space-y-3">
           <div class="flex items-center justify-between">
             <h2 class="text-base font-black text-slate-900">3-Friend Referral Bonus</h2>
@@ -3315,8 +3315,8 @@ function renderCustomerPortal(root, nav, badge, subtitle) {
             </div>
           `}
         </div>
-      </div >
-  `;
+      </div>
+    `;
   }
 }
 
@@ -3336,8 +3336,8 @@ function renderStaffPortal(root, nav, badge, subtitle) {
   if (subtitle) subtitle.textContent = `${state.staffProfile.displayName} (${state.staffProfile.staffId}) • v10`;
   nav.classList.remove('hidden');
   nav.innerHTML = `
-  < div class="max-w-md mx-auto grid grid-cols-4 gap-1 px-2 pt-1.5" >
-    ${[
+    <div class="max-w-md mx-auto grid grid-cols-4 gap-1 px-2 pt-1.5">
+      ${[
       ['SCAN', 'Scan', ICONS.qr],
       ['REGISTER', 'Register', ICONS.userPlus],
       ['SHIFT', 'My Shift', ICONS.history]
@@ -3347,12 +3347,11 @@ function renderStaffPortal(root, nav, badge, subtitle) {
       }">
           ${icon}<span class="mt-0.5">${label}</span>
         </button>
-      `).join('')
-    }
-<button onclick="handleSignOut()" class="flex flex-col items-center py-1.5 rounded-xl text-[11px] font-bold text-rose-600">
-  ${ICONS.logout}<span class="mt-0.5">Sign Out</span>
-</button>
-    </div >
+      `).join('')}
+      <button onclick="handleSignOut()" class="flex flex-col items-center py-1.5 rounded-xl text-[11px] font-bold text-rose-600">
+        ${ICONS.logout}<span class="mt-0.5">Sign Out</span>
+      </button>
+    </div>
   `;
 
   if (state.staffTab === 'REGISTER') {
@@ -3363,11 +3362,11 @@ function renderStaffPortal(root, nav, badge, subtitle) {
   if (state.staffTab === 'SHIFT') {
     if (!state.shiftLoaded) loadStaffShiftTxns();
     root.innerHTML = `
-  < div class="max-w-lg mx-auto app-card rounded-3xl p-5 space-y-4" >
-    <div class="flex items-center justify-between">
-      <h2 class="text-base font-black text-slate-900">My Shift Activity</h2>
-      <button onclick="loadStaffShiftTxns(true)" class="text-xs font-bold text-indigo-600">Refresh</button>
-    </div>
+      <div class="max-w-lg mx-auto app-card rounded-3xl p-5 space-y-4">
+        <div class="flex items-center justify-between">
+          <h2 class="text-base font-black text-slate-900">My Shift Activity</h2>
+          <button onclick="loadStaffShiftTxns(true)" class="text-xs font-bold text-indigo-600">Refresh</button>
+        </div>
         ${state.shiftTxns.length === 0 ? `<p class="text-xs text-slate-500 text-center py-6">No transactions recorded in recent shift.</p>` : `
           <div class="space-y-2">
             ${state.shiftTxns.map(t => `
@@ -3391,8 +3390,8 @@ function renderStaffPortal(root, nav, badge, subtitle) {
             `).join('')}
           </div>
         `}
-      </div >
-  `;
+      </div>
+    `;
     return;
   }
 
@@ -3401,8 +3400,8 @@ function renderStaffPortal(root, nav, badge, subtitle) {
   const isVerified = Boolean(state.verifiedToken);
 
   root.innerHTML = `
-  < div class="max-w-lg mx-auto space-y-4" >
-    <div class="app-card rounded-3xl p-5 space-y-3">
+    <div class="max-w-lg mx-auto space-y-4">
+      <div class="app-card rounded-3xl p-5 space-y-3">
       <div class="flex items-center justify-between">
         <span class="text-xs font-extrabold uppercase text-slate-500">1. Scan QR or Find Member</span>
         <button onclick="toggleCameraQRScanner()"
@@ -3482,7 +3481,7 @@ function renderStaffPortal(root, nav, badge, subtitle) {
           <p class="text-xs mt-1">Scan a player's QR code or enter their Member ID / Mobile number above.</p>
         </div>
       `}
-    </div >
+    </div>
   `;
 }
 
@@ -3508,8 +3507,8 @@ function renderAdminPortal(root, nav, badge, subtitle) {
   if (subtitle) subtitle.textContent = `${state.staffProfile.displayName} • Management • v10`;
   nav.classList.remove('hidden');
   nav.innerHTML = `
-  < div class="max-w-2xl mx-auto grid grid-cols-6 gap-0.5 px-1.5 pt-1.5" >
-    ${[
+    <div class="max-w-2xl mx-auto grid grid-cols-6 gap-0.5 px-1.5 pt-1.5">
+      ${[
       ['OVERVIEW', 'Reports', ICONS.chart],
       ['MEMBERS', 'Members', ICONS.users],
       ['STAFF', 'Staff', ICONS.shield],
@@ -3522,9 +3521,8 @@ function renderAdminPortal(root, nav, badge, subtitle) {
       }">
           ${icon}<span class="mt-0.5">${label}</span>
         </button>
-      `).join('')
-    }
-    </div >
+      `).join('')}
+    </div>
   `;
 
   if (state.adminTab === 'OVERVIEW') {
@@ -3537,7 +3535,7 @@ function renderAdminPortal(root, nav, badge, subtitle) {
     const weekPlays = daily.reduce((acc, d) => acc + (d.paidPlays || 0), 0);
 
     root.innerHTML = `
-  < div class="space-y-4" >
+      <div class="space-y-4">
         <div class="flex items-center justify-between">
           <h2 class="text-base font-black text-slate-900">Business Overview</h2>
           <button onclick="loadAdminOverview(true)" class="text-xs font-bold text-indigo-600">Refresh</button>
@@ -3607,15 +3605,15 @@ function renderAdminPortal(root, nav, badge, subtitle) {
             </div>
           `}
         </div>
-      </div >
-  `;
+      </div>
+    `;
     return;
   }
 
   if (state.adminTab === 'MEMBERS') {
     if (!state.adminMembersLoaded) window.loadAdminMembers(true);
     root.innerHTML = `
-  < div class="space-y-4" >
+      <div class="space-y-4">
         <form onsubmit="searchAdminMembers(event)" class="app-card rounded-3xl p-4 flex gap-2">
           <input id="admin-member-search" type="text" value="${escapeHtml(state.adminMembersSearch)}" placeholder="First, middle, last name, phone, or ID"
             class="flex-1 bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:border-indigo-500" />
@@ -3652,15 +3650,15 @@ function renderAdminPortal(root, nav, badge, subtitle) {
             </button>
           ` : ''}
         </div>
-      </div >
-  `;
+      </div>
+    `;
     return;
   }
 
   if (state.adminTab === 'STAFF') {
     if (!state.adminStaffLoaded) window.loadAdminStaff(true);
     root.innerHTML = `
-  < div class="space-y-4" >
+      <div class="space-y-4">
         <form onsubmit="createStaffAccount(event)" class="app-card rounded-3xl p-5 space-y-3">
           <h3 class="text-sm font-black text-slate-900">Create Staff Login</h3>
           <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
@@ -3698,8 +3696,8 @@ function renderAdminPortal(root, nav, badge, subtitle) {
             `).join('')}
           </div>
         </div>
-      </div >
-  `;
+      </div>
+    `;
     return;
   }
 
