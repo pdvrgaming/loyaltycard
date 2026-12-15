@@ -30,6 +30,22 @@ import {
   increment
 } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
 
+import {
+  DEFAULT_VR_GAMES,
+  BADGE_CATALOG,
+  CHALLENGE_TYPE_META,
+  getWeekKey,
+  getMonthKey,
+  getCurrentWeekDateRange,
+  isChallengeActiveOnDay,
+  collectCustomerUniqueGames,
+  computeUpdatedBadges,
+  getBadgeProgressList,
+  buildCommunityProfilePayload,
+  rankLeaderboard,
+  evaluateChallengeOnPlay
+} from './community-helpers.js?v=11';
+
 // =========================================================================
 // 1. SVG ICON LIBRARY (Clean mobile-app icons — zero decorative emojis)
 // =========================================================================
@@ -58,7 +74,13 @@ const ICONS = {
   upload: `<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>`,
   search: `<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>`,
   gauge: `<svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 14l4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></svg>`,
-  chevronDown: `<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>`
+  chevronDown: `<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>`,
+  gamepad: `<svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="6" y1="12" x2="10" y2="12"/><line x1="8" y1="10" x2="8" y2="14"/><line x1="15" y1="13" x2="15.01" y2="13"/><line x1="18" y1="11" x2="18.01" y2="11"/><rect x="2" y="6" width="20" height="12" rx="4"/></svg>`,
+  target: `<svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg>`,
+  medal: `<svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="6"/><path d="M15.477 12.89L17 22l-5-3-5 3 1.523-9.11"/></svg>`,
+  compass: `<svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>`,
+  flame: `<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/></svg>`,
+  crown: `<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 18h20l-2-10-4.5 4L12 5l-3.5 7L4 8z"/><line x1="2" y1="21" x2="22" y2="21"/></svg>`
 };
 
 // =========================================================================
@@ -338,7 +360,9 @@ const state = {
   defaultPlayPrice: 0,
 
   // Customer state
-  customerTab: resolvedMember ? 'CARD' : 'REGISTER', // 'CARD' | 'HISTORY' | 'REFERRALS' | 'REGISTER'
+  customerTab: resolvedMember ? 'CARD' : 'REGISTER', // 'CARD' | 'CHALLENGES' | 'COMMUNITY' | 'REWARDS' | 'HISTORY' | 'REFERRALS' | 'LEADERBOARD' | 'ACHIEVEMENTS' | 'REGISTER'
+  communitySubTab: 'LEADERBOARD',  // 'LEADERBOARD' | 'REFERRALS' | 'ACHIEVEMENTS'
+  rewardsSubTab: 'REWARDS',        // 'REWARDS' | 'HISTORY'
   customerPassId: resolvedMember || '',
   activeCustomer: null,
   pendingReferrals: [],
@@ -346,6 +370,22 @@ const state = {
   regPhoto: '',
   regRefCode: refParam || '',
   customerUnsub: null,
+
+  // VR Community & Challenges state
+  vrGames: [...DEFAULT_VR_GAMES],
+  vrGamesLoaded: false,
+  vrGamesLoading: false,
+  challenges: [],
+  challengesLoaded: false,
+  challengesLoading: false,
+  myChallengeProgress: {},
+  myChallengeProgressLoadedFor: '',
+  myChallengeProgressLoading: false,
+  communityProfiles: [],
+  communityLoadedAt: 0,
+  communityLoading: false,
+  leaderboardPeriod: 'WEEKLY',     // 'WEEKLY' | 'MONTHLY'
+  leaderboardCategory: 'TOP_GAMERS', // 'TOP_GAMERS' | 'MOST_ACTIVE' | 'REFERRAL_CHAMPIONS'
 
   // Staff state
   staffTab: 'SCAN',                // 'SCAN' | 'REGISTER' | 'SHIFT'
@@ -356,9 +396,14 @@ const state = {
   qrScannerRunning: false,
   shiftTxns: [],
   shiftLoaded: false,
+  staffSelectedGame: '',
+  staffScoreInput: '',
+  staffBeatGame: false,
+  pendingPlayRequestId: null,
+  pendingRedeemRequestId: null,
 
   // Admin state
-  adminTab: 'OVERVIEW',            // 'OVERVIEW' | 'MEMBERS' | 'STAFF' | 'ACTIVITY' | 'USAGE' | 'SETTINGS'
+  adminTab: 'OVERVIEW',            // 'OVERVIEW' | 'MEMBERS' | 'CHALLENGES' | 'STAFF' | 'ACTIVITY' | 'USAGE' | 'SETTINGS'
   adminSummary: null,
   adminDaily: [],
   adminLeaderboard: [],
@@ -376,6 +421,11 @@ const state = {
   adminMembersLoaded: false,
   adminStaffLoaded: false,
   adminTxnsLoaded: false,
+  adminChallengeFilter: 'PENDING_APPROVAL',
+  adminChallengeProgressList: [],
+  adminChallengeProgressLoaded: false,
+  adminChallengeProgressLoading: false,
+  editingChallengeId: null,
 
   // Busy lock
   busy: false
@@ -396,7 +446,7 @@ if ('serviceWorker' in navigator) {
     }
   });
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('./sw.js?v=10', { updateViaCache: 'none' }).then(reg => {
+    navigator.serviceWorker.register('./sw.js?v=11', { updateViaCache: 'none' }).then(reg => {
       reg.update().catch(() => { });
     }).catch(() => { });
   });
@@ -815,6 +865,227 @@ async function checkAndShowUnreadPopups() {
 }
 
 // =========================================================================
+// 9B. VR COMMUNITY, CHALLENGES, GAMES & LEADERBOARD DATA LOADERS
+// =========================================================================
+async function loadVrGames(force = false) {
+  if (!db || !state.authUser || state.vrGamesLoading) return;
+  if (state.vrGamesLoaded && !force) return;
+  state.vrGamesLoading = true;
+  try {
+    const snaps = await trackedGetDocs(collection(db, 'vrGames'));
+    const rows = snaps.docs.map(d => d.data()).sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0));
+    state.vrGames = rows.length > 0 ? rows : [...DEFAULT_VR_GAMES];
+    state.vrGamesLoaded = true;
+    render();
+  } catch {
+    state.vrGamesLoaded = true;
+  } finally {
+    state.vrGamesLoading = false;
+  }
+}
+
+async function loadChallenges(force = false) {
+  if (!db || !state.authUser || state.challengesLoading) return;
+  if (state.challengesLoaded && !force) return;
+  state.challengesLoading = true;
+  try {
+    const snaps = await trackedGetDocs(collection(db, 'challenges'));
+    const rows = snaps.docs.map(d => d.data()).sort((a, b) => {
+      if (Boolean(b.active) !== Boolean(a.active)) return b.active ? 1 : -1;
+      return String(b.endDate || '').localeCompare(String(a.endDate || ''));
+    });
+    state.challenges = rows;
+    state.challengesLoaded = true;
+    render();
+  } catch {
+    state.challengesLoaded = true;
+  } finally {
+    state.challengesLoading = false;
+  }
+}
+
+async function loadMyChallengeProgress(memberId, force = false) {
+  if (!db || !memberId || !state.authUser || state.authUser.isAnonymous || state.myChallengeProgressLoading) return;
+  if (state.myChallengeProgressLoadedFor === memberId && !force) return;
+  state.myChallengeProgressLoading = true;
+  try {
+    const snaps = await trackedGetDocs(query(collection(db, 'challengeProgress'), where('ownerUid', '==', state.authUser.uid)));
+    const map = {};
+    snaps.docs.forEach(d => {
+      const p = d.data();
+      if (p.challengeId) map[p.challengeId] = p;
+    });
+    state.myChallengeProgress = map;
+    state.myChallengeProgressLoadedFor = memberId;
+    render();
+  } catch {
+    state.myChallengeProgressLoadedFor = memberId;
+  } finally {
+    state.myChallengeProgressLoading = false;
+  }
+}
+
+async function loadCommunityProfiles(force = false) {
+  if (!db || !state.authUser || state.communityLoading) return;
+  const nowMs = Date.now();
+  if (!force && state.communityLoadedAt && (nowMs - state.communityLoadedAt < 120000)) return;
+  state.communityLoading = true;
+  try {
+    const snaps = await trackedGetDocs(query(collection(db, 'communityProfiles'), limit(200)));
+    state.communityProfiles = snaps.docs.map(d => d.data());
+    state.communityLoadedAt = nowMs;
+    render();
+  } catch {
+    state.communityLoadedAt = nowMs;
+  } finally {
+    state.communityLoading = false;
+  }
+}
+
+async function loadAdminChallengeProgress(force = false) {
+  if (!db || !state.staffProfile || state.staffProfile.role !== 'admin' || state.adminChallengeProgressLoading) return;
+  if (state.adminChallengeProgressLoaded && !force) return;
+  state.adminChallengeProgressLoading = true;
+  try {
+    const snaps = await trackedGetDocs(query(collection(db, 'challengeProgress'), orderBy('updatedAt', 'desc'), limit(120)));
+    state.adminChallengeProgressList = snaps.docs.map(d => d.data());
+    state.adminChallengeProgressLoaded = true;
+    render();
+  } catch {
+    state.adminChallengeProgressLoaded = true;
+  } finally {
+    state.adminChallengeProgressLoading = false;
+  }
+}
+
+function getActiveVrGamesList() {
+  const list = (state.vrGames && state.vrGames.length > 0 ? state.vrGames : DEFAULT_VR_GAMES).filter(g => g.active !== false);
+  return list.length > 0 ? list : DEFAULT_VR_GAMES;
+}
+
+window.openChallengeSubmitModal = (challengeId) => {
+  const ch = state.challenges.find(c => c.id === challengeId);
+  const cust = state.activeCustomer;
+  if (!ch || !cust) return;
+  const existing = state.myChallengeProgress[challengeId];
+
+  openModal(`
+    <form onsubmit="submitChallengeClaim(event, '${escapeHtml(escapeJsArg(challengeId))}')" class="space-y-4">
+      <div class="flex items-start justify-between gap-2">
+        <div>
+          <span class="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase bg-indigo-50 text-indigo-700 border border-indigo-200">
+            Challenge Claim
+          </span>
+          <h3 class="text-base font-black text-slate-900 mt-1">${escapeHtml(ch.title)}</h3>
+        </div>
+        <button type="button" onclick="closeModal()" class="p-1.5 rounded-xl bg-slate-100 text-slate-500">${ICONS.x}</button>
+      </div>
+      <p class="text-xs text-slate-600 leading-relaxed">
+        ${escapeHtml(ch.description || '')}${ch.targetGame ? ` Game: <strong>${escapeHtml(ch.targetGame)}</strong>.` : ''}${ch.targetScore ? ` Target score: <strong>${Number(ch.targetScore).toLocaleString()}</strong>.` : ''}
+      </p>
+      ${ch.targetScore !== null && ch.targetScore !== undefined ? `
+        <div>
+          <label class="text-xs font-bold text-slate-700 block mb-1">Achieved Score ${ch.targetScore > 0 ? `(Target: ${Number(ch.targetScore).toLocaleString()})` : '(Optional)'}</label>
+          <input id="claim-score-input" type="number" min="0" value="${existing?.submittedScore ?? existing?.bestScore ?? ''}" placeholder="Enter your game score"
+            class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm font-bold focus:outline-none focus:border-indigo-500" />
+        </div>
+      ` : ''}
+      <label class="flex items-center gap-2.5 bg-slate-50 border border-slate-200 rounded-xl p-3 cursor-pointer">
+        <input id="claim-beat-input" type="checkbox" ${existing?.beatAchieved ? 'checked' : ''} class="w-4 h-4 accent-indigo-600" />
+        <span class="text-xs font-bold text-slate-800">I beat the game / completed the target requirement</span>
+      </label>
+      <div>
+        <label class="text-xs font-bold text-slate-700 block mb-1">Booth / Verification Note *</label>
+        <input id="claim-note-input" type="text" required maxlength="180" value="${escapeHtml(existing?.proofNote || '')}" placeholder="e.g. Played at Booth 2 with staff Rahul"
+          class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:border-indigo-500" />
+      </div>
+      <p class="text-[11px] text-slate-500">Admin verifies and approves all challenge rewards before stamps or special rewards are credited.</p>
+      <div class="grid grid-cols-2 gap-2.5">
+        <button type="button" onclick="closeModal()" class="py-3 rounded-2xl bg-slate-100 text-slate-700 font-bold text-sm">Cancel</button>
+        <button type="submit" ${state.busy ? 'disabled' : ''} class="py-3 rounded-2xl vr-gradient text-white font-extrabold text-sm">Submit Claim</button>
+      </div>
+    </form>
+  `);
+};
+
+window.submitChallengeClaim = async (e, challengeId) => {
+  e.preventDefault();
+  const cust = state.activeCustomer;
+  const ch = state.challenges.find(c => c.id === challengeId);
+  if (!db || !cust || !ch || !state.authUser || state.busy) return;
+
+  const scoreEl = document.getElementById('claim-score-input');
+  const rawScore = scoreEl ? scoreEl.value.trim() : '';
+  const submittedScore = rawScore !== '' ? Math.max(0, Number(rawScore) || 0) : null;
+  const beatAchieved = Boolean(document.getElementById('claim-beat-input')?.checked);
+  const proofNote = (document.getElementById('claim-note-input')?.value || '').trim();
+
+  if (!proofNote) return showToast('error', 'Note Required', 'Add a short booth/verification note for Admin review.');
+
+  const progressId = `${challengeId}_${cust.id}`;
+  const existing = state.myChallengeProgress[challengeId];
+  if (existing?.rewardGranted || existing?.status === 'APPROVED') {
+    closeModal();
+    return showToast('info', 'Already Approved', 'You have already been rewarded for this challenge.');
+  }
+
+  state.busy = true;
+  closeModal();
+  render();
+
+  try {
+    const nowIso = new Date().toISOString();
+    const ref = doc(db, 'challengeProgress', progressId);
+
+    if (existing) {
+      await trackedUpdateDoc(ref, {
+        proofNote: proofNote.slice(0, 200),
+        submittedScore,
+        beatAchieved,
+        status: 'PENDING_APPROVAL',
+        submittedAt: nowIso,
+        updatedAt: nowIso
+      });
+    } else {
+      await trackedSetDoc(ref, {
+        id: progressId,
+        challengeId: ch.id,
+        challengeTitle: ch.title,
+        memberId: cust.id,
+        ownerUid: state.authUser.uid,
+        memberName: cust.name,
+        type: ch.type,
+        progressCount: beatAchieved || submittedScore !== null ? 1 : 0,
+        targetCount: Number(ch.targetCount || 1),
+        uniqueGames: [],
+        bestScore: submittedScore,
+        beatAchieved,
+        qualifiedReferralIds: [],
+        proofNote: proofNote.slice(0, 200),
+        submittedScore,
+        status: 'PENDING_APPROVAL',
+        rewardGranted: false,
+        rewardType: ch.rewardType || 'STAMP',
+        rewardLabel: ch.rewardLabel || '+1 Bonus Stamp',
+        submittedAt: nowIso,
+        reviewedAt: null,
+        reviewedBy: null,
+        reviewNote: null,
+        updatedAt: nowIso
+      });
+    }
+
+    await loadMyChallengeProgress(cust.id, true);
+    showToast('success', 'Submitted for Approval', 'Admin will review your challenge completion and award your reward.');
+  } catch (err) {
+    showToast('error', 'Submit Failed', err.message || 'Could not submit challenge claim.');
+  } finally {
+    state.busy = false;
+    render();
+  }
+};
+
+// =========================================================================
 // 10. CORE BUSINESS OPERATIONS (Registration, Stamp, Redeem, Undo)
 // =========================================================================
 function updateRegPhotoPreview() {
@@ -966,6 +1237,11 @@ window.submitRegistration = async (e, isSelfRegister) => {
         cycleRefClaimed: false,
         referralsList: [],
         recentHistory: [],
+        badges: [],
+        specialRewards: [],
+        challengesCompleted: 0,
+        weeklyStats: { weekKey: getWeekKey(), plays: 0, uniqueGames: [], referrals: 0 },
+        monthlyStats: { monthKey: getMonthKey(), plays: 0, referrals: 0 },
         unreadPopups: isSelfRegister ? [{
           id: 'POP-WELCOME',
           iconType: 'gift',
@@ -985,6 +1261,7 @@ window.submitRegistration = async (e, isSelfRegister) => {
       }
 
       tx.set(doc(db, 'customers', createdId), newCustomer);
+      tx.set(doc(db, 'communityProfiles', createdId), buildCommunityProfilePayload(newCustomer, null, { nowIso }));
       tx.set(doc(db, 'customerUidMap', ownerUid), {
         uid: ownerUid,
         memberId: createdId,
@@ -1091,6 +1368,8 @@ window.switchCustomerPass = async () => {
   state.activeCustomer = null;
   state.pendingReferrals = [];
   state.pendingReferralsLoadedFor = '';
+  state.myChallengeProgress = {};
+  state.myChallengeProgressLoadedFor = '';
   try { localStorage.removeItem('pdvr_last_member_id'); } catch { }
   try { await signOut(auth); } catch { }
   safeReplaceUrl('');
@@ -1140,6 +1419,8 @@ window.lookupCustomerForStaff = async (overrideQuery, bypassCache = false) => {
 
 window.verifyCustomerPhoto = () => {
   state.verifiedToken = 'TOK-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6);
+  state.pendingPlayRequestId = 'REQ-PLAY-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7).toUpperCase();
+  state.pendingRedeemRequestId = 'REQ-RED-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7).toUpperCase();
   state.rejected = false;
   showToast('success', 'Customer Verified', 'Photo confirmed. Stamp & Redeem unlocked.');
   render();
@@ -1148,6 +1429,11 @@ window.verifyCustomerPhoto = () => {
 window.rejectCustomerPhoto = () => {
   const rejectedName = state.scannedCustomer?.name || 'Player';
   state.verifiedToken = null;
+  state.pendingPlayRequestId = null;
+  state.pendingRedeemRequestId = null;
+  state.staffSelectedGame = '';
+  state.staffScoreInput = '';
+  state.staffBeatGame = false;
   state.rejected = false;
   state.scannedCustomer = null;
   showToast('error', 'Verification Rejected', `${rejectedName} rejected. Card cleared for next scan.`);
@@ -1166,6 +1452,20 @@ function applyStampsToAccount(stamps, bankedFreePlays, deltaStamps) {
   };
 }
 
+function updatePeriodicStatsMap(prevStats, keyField, keyValue, addPlays, addGame, addRefs) {
+  const same = prevStats && prevStats[keyField] === keyValue;
+  const plays = (same ? Number(prevStats.plays || 0) : 0) + addPlays;
+  const referrals = (same ? Number(prevStats.referrals || 0) : 0) + addRefs;
+  if (keyField === 'weekKey') {
+    const games = same && Array.isArray(prevStats.uniqueGames) ? [...prevStats.uniqueGames] : [];
+    if (addGame && !games.some(g => g.toLowerCase() === addGame.toLowerCase()) && games.length < 50) {
+      games.push(addGame);
+    }
+    return { weekKey: keyValue, plays, uniqueGames: games, referrals };
+  }
+  return { monthKey: keyValue, plays, referrals };
+}
+
 window.addPaidStamp = async () => {
   if (!state.verifiedToken || !state.scannedCustomer || !state.staffProfile || state.busy) {
     return showToast('error', 'Verification Needed', 'Verify customer photo first.');
@@ -1176,43 +1476,95 @@ window.addPaidStamp = async () => {
 
   const staff = state.staffProfile;
   const custId = state.scannedCustomer.id;
-  const nowIso = new Date().toISOString();
-  const dayKey = getDayKey();
+  const now = new Date();
+  const nowIso = now.toISOString();
+  const dayKey = getDayKey(now);
+  const weekKey = getWeekKey(now);
+  const monthKey = getMonthKey(now);
+  const requestId = state.pendingPlayRequestId || ('REQ-PLAY-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7).toUpperCase());
+  state.pendingPlayRequestId = requestId;
+
+  const gameName = String(state.staffSelectedGame || '').trim() || 'VR Arena Session';
+  const rawScore = String(state.staffScoreInput ?? '').trim();
+  const score = rawScore !== '' && !Number.isNaN(Number(rawScore)) ? Math.max(0, Number(rawScore)) : null;
+  const beatGame = Boolean(state.staffBeatGame);
   const txnId = 'TXN-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6).toUpperCase();
-  let bonusTxnId = null;
   let bonusInfo = '';
+  let challengeNotice = '';
 
   try {
+    if (!state.challengesLoaded) {
+      await loadChallenges(true);
+    }
+    const activeChallenges = (state.challenges || []).filter(ch => isChallengeActiveOnDay(ch, dayKey));
+
     let updatedCustomerSnapshot = null;
     let createdMainTxn = null;
-    let bonusGrantedToReferrer = false;
+    let extraWriteOps = 0;
 
     await runTransaction(db, async (tx) => {
+      // 1. ALL READS FIRST (Firestore transaction requirement)
+      const reqRef = doc(db, 'processedRequests', requestId);
       const custRef = doc(db, 'customers', custId);
-      const custSnap = await tx.get(custRef);
+      const custCommRef = doc(db, 'communityProfiles', custId);
+
+      const [reqSnap, custSnap, custCommSnap] = await Promise.all([
+        tx.get(reqRef),
+        tx.get(custRef),
+        tx.get(custCommRef)
+      ]);
+      if (reqSnap.exists()) throw new Error('This play was already recorded (duplicate prevented).');
       if (!custSnap.exists()) throw new Error('Customer record no longer exists.');
       const cust = custSnap.data();
 
-      let referrerRef = null;
-      let referrer = null;
-      if (cust.referredBy && !cust.referredByRewarded) {
-        referrerRef = doc(db, 'customers', cust.referredBy);
-        const refSnap = await tx.get(referrerRef);
-        if (refSnap.exists()) referrer = refSnap.data();
+      const custChallengeEntries = [];
+      for (const ch of activeChallenges) {
+        if (ch.type === 'UNIQUE_GAMES' || ch.type === 'GAME_SCORE_OR_BEAT') {
+          const pRef = doc(db, 'challengeProgress', `${ch.id}_${custId}`);
+          const pSnap = await tx.get(pRef);
+          custChallengeEntries.push({ ch, pRef, existing: pSnap.exists() ? pSnap.data() : null });
+        }
       }
 
-      const nextCounters = applyStampsToAccount(cust.stamps || 0, cust.bankedFreePlays || 0, 1);
-      const stampChange = nextCounters.stamps - (cust.stamps || 0);
-      const bankedChange = nextCounters.bankedFreePlays - (cust.bankedFreePlays || 0);
+      let referrerRef = null;
+      let referrer = null;
+      let refCommRef = null;
+      let refCommData = null;
+      const refChallengeEntries = [];
 
-      // Reset referral bonus eligibility when a 9-stamp card cycle completes
+      if (cust.referredBy && !cust.referredByRewarded) {
+        referrerRef = doc(db, 'customers', cust.referredBy);
+        refCommRef = doc(db, 'communityProfiles', cust.referredBy);
+        const [refSnap, rcSnap] = await Promise.all([tx.get(referrerRef), tx.get(refCommRef)]);
+        if (refSnap.exists()) {
+          referrer = refSnap.data();
+          refCommData = rcSnap.exists() ? rcSnap.data() : null;
+          for (const ch of activeChallenges) {
+            if (ch.type === 'REFERRALS_WEEK') {
+              const pRef = doc(db, 'challengeProgress', `${ch.id}_${referrer.id}`);
+              const pSnap = await tx.get(pRef);
+              refChallengeEntries.push({ ch, pRef, existing: pSnap.exists() ? pSnap.data() : null });
+            }
+          }
+        }
+      }
+
+      // 2. COMPUTE CUSTOMER STAMP + CHALLENGES + BADGES
+      let runningStamps = cust.stamps || 0;
+      let runningBanked = cust.bankedFreePlays || 0;
+      let nextCounters = applyStampsToAccount(runningStamps, runningBanked, 1);
+      const mainStampChange = nextCounters.stamps - runningStamps;
+      const mainBankedChange = nextCounters.bankedFreePlays - runningBanked;
+      runningStamps = nextCounters.stamps;
+      runningBanked = nextCounters.bankedFreePlays;
+
       const prevCustCycleCount = Number(cust.cycleRefCount || 0);
       const prevCustCycleClaimed = Boolean(cust.cycleRefClaimed);
-      const nextCustCycleCount = bankedChange > 0 ? 0 : prevCustCycleCount;
-      const nextCustCycleClaimed = bankedChange > 0 ? false : prevCustCycleClaimed;
+      let nextCustCycleCount = mainBankedChange > 0 ? 0 : prevCustCycleCount;
+      let nextCustCycleClaimed = mainBankedChange > 0 ? false : prevCustCycleClaimed;
 
       const customerPopups = [...(cust.unreadPopups || [])];
-      if (bankedChange > 0) {
+      if (mainBankedChange > 0) {
         customerPopups.push({
           id: 'POP-' + Date.now(),
           iconType: 'gift',
@@ -1226,23 +1578,149 @@ window.addPaidStamp = async () => {
           id: 'POP-' + Date.now(),
           iconType: 'bolt',
           badge: 'STAMP ADDED',
-          title: `+1 Stamp (${nextCounters.stamps}/9)`,
-          message: `Paid play recorded. ${9 - nextCounters.stamps} more stamp(s) until your next FREE VR play.`,
+          title: `+1 Stamp (${runningStamps}/9)`,
+          message: `Recorded ${gameName}${score !== null ? ` (Score: ${score.toLocaleString()})` : ''}. ${9 - runningStamps} more stamp(s) until your next FREE VR play.`,
           createdAt: nowIso
         });
       }
 
-      const histEntry = {
+      let nextCustHistory = [{
         id: txnId,
         type: 'PAID_PLAY',
-        delta: bankedChange > 0 ? '+1 Stamp (Free Play Unlocked)' : '+1 Stamp',
-        stampsAfter: nextCounters.stamps,
+        delta: mainBankedChange > 0 ? '+1 Stamp (Free Play Unlocked)' : '+1 Stamp',
+        stampsAfter: runningStamps,
         staffId: staff.staffId,
         staffName: staff.displayName,
         time: nowIso,
-        note: ''
-      };
+        gameName,
+        score,
+        beatGame,
+        note: score !== null ? `Score: ${score.toLocaleString()}` : ''
+      }, ...(cust.recentHistory || [])];
 
+      let nextCustSpecialRewards = [...(cust.specialRewards || [])];
+      let nextCustChallengesCompleted = Number(cust.challengesCompleted || 0);
+      let totalChallengeBonusCount = 0;
+      let custBonusStampsEarned = 0;
+
+      const challengeWrites = [];
+      for (const entry of custChallengeEntries) {
+        const evalRes = evaluateChallengeOnPlay({
+          challenge: entry.ch,
+          existingProgress: entry.existing,
+          cust,
+          gameName,
+          score,
+          beatGame,
+          nowIso
+        });
+        if (evalRes.changed) {
+          challengeWrites.push({ pRef: entry.pRef, data: evalRes.nextProgress });
+          if (evalRes.shouldAutoReward) {
+            nextCustChallengesCompleted += 1;
+            totalChallengeBonusCount += 1;
+            if (entry.ch.rewardType === 'SPECIAL_REWARD') {
+              const rId = 'RWD-' + Date.now() + '-' + Math.random().toString(36).slice(2, 5).toUpperCase();
+              nextCustSpecialRewards.unshift({
+                id: rId,
+                title: entry.ch.rewardLabel || entry.ch.title,
+                challengeId: entry.ch.id,
+                status: 'AVAILABLE',
+                issuedAt: nowIso,
+                redeemedAt: null,
+                redeemedBy: null
+              });
+              nextCustHistory.unshift({
+                id: 'CHAL-' + rId,
+                type: 'CHALLENGE_BONUS',
+                delta: `Reward: ${entry.ch.rewardLabel}`,
+                stampsAfter: runningStamps,
+                staffId: 'SYSTEM',
+                staffName: 'Weekly Challenge',
+                time: nowIso,
+                challengeId: entry.ch.id,
+                note: entry.ch.title
+              });
+              customerPopups.push({
+                id: 'POP-CH-' + Date.now(),
+                iconType: 'gift',
+                badge: 'CHALLENGE COMPLETED',
+                title: entry.ch.title,
+                message: `You unlocked: ${entry.ch.rewardLabel}! Check My Rewards to redeem at the booth.`,
+                createdAt: nowIso
+              });
+              challengeNotice += ` Challenge unlocked: ${entry.ch.rewardLabel}!`;
+            } else {
+              const grantStamps = Math.max(1, Number(entry.ch.rewardStamps || 1));
+              const beforeStamps = runningStamps;
+              const beforeBanked = runningBanked;
+              const chRes = applyStampsToAccount(runningStamps, runningBanked, grantStamps);
+              runningStamps = chRes.stamps;
+              runningBanked = chRes.bankedFreePlays;
+              custBonusStampsEarned += grantStamps;
+              if (runningBanked > beforeBanked) {
+                nextCustCycleCount = 0;
+                nextCustCycleClaimed = false;
+              }
+              const chTxnId = 'TXN-CH-' + Date.now() + '-' + Math.random().toString(36).slice(2, 5).toUpperCase();
+              nextCustHistory.unshift({
+                id: chTxnId,
+                type: 'CHALLENGE_BONUS',
+                delta: `+${grantStamps} Bonus Stamp (${entry.ch.title})`,
+                stampsAfter: runningStamps,
+                staffId: 'SYSTEM',
+                staffName: 'Weekly Challenge',
+                time: nowIso,
+                challengeId: entry.ch.id,
+                note: entry.ch.title
+              });
+              challengeWrites.push({
+                txnRef: doc(db, 'transactions', chTxnId),
+                txnData: {
+                  id: chTxnId,
+                  customerId: cust.id,
+                  customerName: cust.name,
+                  type: 'CHALLENGE_BONUS',
+                  delta: `+${grantStamps} Stamp (${entry.ch.title})`,
+                  stampChange: runningStamps - beforeStamps,
+                  bankedChange: runningBanked - beforeBanked,
+                  staffId: staff.staffId,
+                  staffName: staff.displayName,
+                  time: nowIso,
+                  dayKey,
+                  undone: false,
+                  undoneBy: null,
+                  undoReason: null,
+                  qualifiedReferrerId: null,
+                  challengeId: entry.ch.id,
+                  note: entry.ch.title
+                }
+              });
+              customerPopups.push({
+                id: 'POP-CH-' + Date.now(),
+                iconType: 'gift',
+                badge: 'CHALLENGE COMPLETED',
+                title: entry.ch.title,
+                message: `Awesome! You earned +${grantStamps} bonus stamp(s) for completing ${entry.ch.title}!`,
+                createdAt: nowIso
+              });
+              challengeNotice += ` +${grantStamps} Challenge Stamp (${entry.ch.title})!`;
+            }
+          } else if (evalRes.nextProgress.status === 'PENDING_APPROVAL') {
+            customerPopups.push({
+              id: 'POP-CHPEND-' + Date.now(),
+              iconType: 'bolt',
+              badge: 'PENDING APPROVAL',
+              title: entry.ch.title,
+              message: `Requirement reached! Waiting for Admin approval to release your ${entry.ch.rewardLabel}.`,
+              createdAt: nowIso
+            });
+            challengeNotice += ` ${entry.ch.title} pending Admin approval.`;
+          }
+        }
+      }
+
+      // 3. REFERRAL QUALIFICATION & REFERRAL CHALLENGES
       const shouldQualifyReferral = Boolean(referrer && referrerRef && !cust.referredByRewarded);
       const refHasCompletedCardWaiting = Boolean(referrer) && (referrer.stamps || 0) === 0 && (referrer.bankedFreePlays || 0) > 0;
       const refHasCurrentRefStamp = Boolean(referrer) && getCurrentCardStampTypes(referrer).includes('ref');
@@ -1252,60 +1730,67 @@ window.addPaidStamp = async () => {
       const refNextCount = shouldQualifyReferral && !refAlreadyClaimed ? (refPrevCount + 1) : refPrevCount;
       const grantBonusStamp = shouldQualifyReferral && !refAlreadyClaimed && refNextCount === 3;
       const countedInCycle = shouldQualifyReferral && !refAlreadyClaimed && refNextCount <= 3;
-      bonusGrantedToReferrer = grantBonusStamp;
+
+      const nextCustPaidPlays = (cust.paidPlays || 0) + 1;
+      const nextCustWeekly = updatePeriodicStatsMap(cust.weeklyStats, 'weekKey', weekKey, 1, gameName, 0);
+      const nextCustMonthly = updatePeriodicStatsMap(cust.monthlyStats, 'monthKey', monthKey, 1, null, 0);
+      const custBadgeRes = computeUpdatedBadges(cust, {
+        paidPlays: nextCustPaidPlays,
+        extraGames: [...(nextCustWeekly.uniqueGames || []), gameName],
+        challengesCompleted: nextCustChallengesCompleted,
+        completedCards: (cust.freeRedeemed || 0) + runningBanked,
+        nowIso
+      });
+      custBadgeRes.newlyUnlocked.forEach(b => {
+        customerPopups.push({
+          id: 'POP-BADGE-' + b.id + '-' + Date.now(),
+          iconType: 'gift',
+          badge: 'BADGE UNLOCKED',
+          title: b.name,
+          message: `You unlocked the ${b.name} (${b.tier}) community achievement badge!`,
+          createdAt: nowIso
+        });
+      });
 
       updatedCustomerSnapshot = {
         ...cust,
-        stamps: nextCounters.stamps,
-        bankedFreePlays: nextCounters.bankedFreePlays,
-        freeReady: nextCounters.freeReady,
-        paidPlays: (cust.paidPlays || 0) + 1,
+        stamps: runningStamps,
+        bankedFreePlays: runningBanked,
+        freeReady: runningBanked > 0,
+        paidPlays: nextCustPaidPlays,
         referredByRewarded: cust.referredByRewarded || shouldQualifyReferral,
         cycleRefCount: nextCustCycleCount,
         cycleRefClaimed: nextCustCycleClaimed,
-        recentHistory: [histEntry, ...(cust.recentHistory || [])].slice(0, 40),
+        badges: custBadgeRes.badges,
+        specialRewards: nextCustSpecialRewards.slice(0, 50),
+        challengesCompleted: nextCustChallengesCompleted,
+        weeklyStats: nextCustWeekly,
+        monthlyStats: nextCustMonthly,
+        recentHistory: nextCustHistory.slice(0, 40),
         unreadPopups: customerPopups.slice(-20),
         updatedAt: nowIso
       };
 
-      tx.update(custRef, {
-        stamps: updatedCustomerSnapshot.stamps,
-        bankedFreePlays: updatedCustomerSnapshot.bankedFreePlays,
-        freeReady: updatedCustomerSnapshot.freeReady,
-        paidPlays: updatedCustomerSnapshot.paidPlays,
-        referredByRewarded: updatedCustomerSnapshot.referredByRewarded,
-        cycleRefCount: nextCustCycleCount,
-        cycleRefClaimed: nextCustCycleClaimed,
-        recentHistory: updatedCustomerSnapshot.recentHistory,
-        unreadPopups: updatedCustomerSnapshot.unreadPopups,
-        updatedAt: nowIso
-      });
+      const custCommPayload = buildCommunityProfilePayload(
+        updatedCustomerSnapshot,
+        custCommSnap.exists() ? custCommSnap.data() : null,
+        {
+          now,
+          nowIso,
+          paidDelta: 1,
+          stampsDelta: 1 + custBonusStampsEarned,
+          gameName,
+          badges: custBadgeRes.badges
+        }
+      );
 
-      createdMainTxn = {
-        id: txnId,
-        customerId: cust.id,
-        customerName: cust.name,
-        type: 'PAID_PLAY',
-        delta: '+1 Stamp',
-        stampChange,
-        bankedChange,
-        staffId: staff.staffId,
-        staffName: staff.displayName,
-        time: nowIso,
-        dayKey,
-        undone: false,
-        undoneBy: null,
-        undoReason: null,
-        qualifiedReferrerId: shouldQualifyReferral ? referrer.id : null,
-        qualifiedBonusGranted: grantBonusStamp,
-        qualifiedCountedInCycle: countedInCycle,
-        prevCycleRefCount: prevCustCycleCount,
-        prevCycleRefClaimed: prevCustCycleClaimed
-      };
-      tx.set(doc(db, 'transactions', txnId), createdMainTxn);
+      // Prepare referrer updates if qualified
+      let referrerUpdatePayload = null;
+      let refBonusTxnPayload = null;
+      let refBonusTxnId = null;
+      let refCommPayload = null;
+      const refChallengeWrites = [];
 
-      // Qualify referral ONLY after the referred player's 1st paid play;
-      // Grant +1 extra stamp ONLY upon reaching 3/3 referrals in the current card cycle.
       if (shouldQualifyReferral) {
         const refEntryStatus = refAlreadyClaimed ? 'CYCLE_CAPPED' : 'QUALIFIED';
         const updatedRefList = (referrer.referralsList || []).map(item =>
@@ -1324,22 +1809,38 @@ window.addPaidStamp = async () => {
         }
 
         const refPopups = [...(referrer.unreadPopups || [])];
-        let refNext = {
-          stamps: referrer.stamps || 0,
-          bankedFreePlays: referrer.bankedFreePlays || 0,
-          freeReady: Boolean(referrer.freeReady)
-        };
+        let refStamps = referrer.stamps || 0;
+        let refBanked = referrer.bankedFreePlays || 0;
         let nextRefCycleCount = refNextCount;
         let nextRefCycleClaimed = refStaleClaim ? false : Boolean(referrer.cycleRefClaimed);
         let nextRefHistory = [...(referrer.recentHistory || [])];
+        let refBonusStampsDelta = 0;
 
         if (grantBonusStamp) {
-          bonusTxnId = 'TXN-REF-' + Date.now() + '-' + Math.random().toString(36).slice(2, 5).toUpperCase();
-          refNext = applyStampsToAccount(referrer.stamps || 0, referrer.bankedFreePlays || 0, 1);
-          const refCompletedCard = (refNext.bankedFreePlays - (referrer.bankedFreePlays || 0)) > 0;
-
-          // If the bonus stamp itself completed the 9-stamp card, reset for the next card;
-          // otherwise lock further referral stamps until this card completes.
+          refBonusTxnId = 'TXN-REF-' + Date.now() + '-' + Math.random().toString(36).slice(2, 5).toUpperCase();
+          const refNext = applyStampsToAccount(refStamps, refBanked, 1);
+          const refCompletedCard = (refNext.bankedFreePlays - refBanked) > 0;
+          refBonusTxnPayload = {
+            id: refBonusTxnId,
+            customerId: referrer.id,
+            customerName: referrer.name,
+            type: 'REFERRAL_BONUS',
+            delta: '+1 Stamp (3/3 Referrals)',
+            stampChange: refNext.stamps - refStamps,
+            bankedChange: refNext.bankedFreePlays - refBanked,
+            staffId: staff.staffId,
+            staffName: staff.displayName,
+            time: nowIso,
+            dayKey,
+            undone: false,
+            undoneBy: null,
+            undoReason: null,
+            qualifiedReferrerId: null,
+            note: `3/3 qualified via ${cust.name} (${cust.id})`
+          };
+          refStamps = refNext.stamps;
+          refBanked = refNext.bankedFreePlays;
+          refBonusStampsDelta += 1;
           nextRefCycleCount = refCompletedCard ? 0 : 3;
           nextRefCycleClaimed = refCompletedCard ? false : true;
 
@@ -1352,37 +1853,16 @@ window.addPaidStamp = async () => {
             createdAt: nowIso
           });
 
-          const refHistEntry = {
-            id: bonusTxnId,
+          nextRefHistory.unshift({
+            id: refBonusTxnId,
             type: 'REFERRAL_BONUS',
             delta: '+1 Stamp (3/3 Referrals)',
-            stampsAfter: refNext.stamps,
+            stampsAfter: refStamps,
             staffId: 'SYSTEM',
             staffName: '3-Referral Bonus',
             time: nowIso,
             note: `3rd referral: ${cust.name} (${cust.id})`
-          };
-          nextRefHistory = [refHistEntry, ...nextRefHistory].slice(0, 40);
-
-          tx.set(doc(db, 'transactions', bonusTxnId), {
-            id: bonusTxnId,
-            customerId: referrer.id,
-            customerName: referrer.name,
-            type: 'REFERRAL_BONUS',
-            delta: '+1 Stamp (3/3 Referrals)',
-            stampChange: refNext.stamps - (referrer.stamps || 0),
-            bankedChange: refNext.bankedFreePlays - (referrer.bankedFreePlays || 0),
-            staffId: staff.staffId,
-            staffName: staff.displayName,
-            time: nowIso,
-            dayKey,
-            undone: false,
-            undoneBy: null,
-            undoReason: null,
-            qualifiedReferrerId: null,
-            note: `3/3 qualified via ${cust.name} (${cust.id})`
           });
-
           bonusInfo = ` ${referrer.name} (${referrer.id}) hit 3/3 referrals & got +1 Free Stamp!`;
         } else if (!refAlreadyClaimed) {
           refPopups.push({
@@ -1398,17 +1878,207 @@ window.addPaidStamp = async () => {
           bonusInfo = ` ${referrer.name} already claimed this card's 3-referral bonus (no extra stamp).`;
         }
 
-        tx.update(referrerRef, {
-          stamps: refNext.stamps,
-          bankedFreePlays: refNext.bankedFreePlays,
-          freeReady: refNext.freeReady,
-          qualifiedReferrals: (referrer.qualifiedReferrals || 0) + (countedInCycle ? 1 : 0),
+        // Evaluate REFERRALS_WEEK challenges for referrer
+        let nextRefChallengesCompleted = Number(referrer.challengesCompleted || 0);
+        let nextRefSpecialRewards = [...(referrer.specialRewards || [])];
+        for (const rEntry of refChallengeEntries) {
+          const evalRef = evaluateChallengeOnPlay({
+            challenge: rEntry.ch,
+            existingProgress: rEntry.existing,
+            cust: referrer,
+            newQualifiedReferralId: cust.id,
+            nowIso
+          });
+          if (evalRef.changed) {
+            refChallengeWrites.push({ pRef: rEntry.pRef, data: evalRef.nextProgress });
+            if (evalRef.shouldAutoReward) {
+              nextRefChallengesCompleted += 1;
+              totalChallengeBonusCount += 1;
+              if (rEntry.ch.rewardType === 'SPECIAL_REWARD') {
+                const rId = 'RWD-' + Date.now() + '-' + Math.random().toString(36).slice(2, 5).toUpperCase();
+                nextRefSpecialRewards.unshift({
+                  id: rId,
+                  title: rEntry.ch.rewardLabel || rEntry.ch.title,
+                  challengeId: rEntry.ch.id,
+                  status: 'AVAILABLE',
+                  issuedAt: nowIso,
+                  redeemedAt: null,
+                  redeemedBy: null
+                });
+              } else {
+                const grantStamps = Math.max(1, Number(rEntry.ch.rewardStamps || 1));
+                const beforeS = refStamps;
+                const beforeB = refBanked;
+                const chRefNext = applyStampsToAccount(refStamps, refBanked, grantStamps);
+                refStamps = chRefNext.stamps;
+                refBanked = chRefNext.bankedFreePlays;
+                refBonusStampsDelta += grantStamps;
+                const chTxnId = 'TXN-RCH-' + Date.now() + '-' + Math.random().toString(36).slice(2, 5).toUpperCase();
+                nextRefHistory.unshift({
+                  id: chTxnId,
+                  type: 'CHALLENGE_BONUS',
+                  delta: `+${grantStamps} Stamp (${rEntry.ch.title})`,
+                  stampsAfter: refStamps,
+                  staffId: 'SYSTEM',
+                  staffName: 'Weekly Challenge',
+                  time: nowIso,
+                  challengeId: rEntry.ch.id,
+                  note: rEntry.ch.title
+                });
+                refChallengeWrites.push({
+                  txnRef: doc(db, 'transactions', chTxnId),
+                  txnData: {
+                    id: chTxnId,
+                    customerId: referrer.id,
+                    customerName: referrer.name,
+                    type: 'CHALLENGE_BONUS',
+                    delta: `+${grantStamps} Stamp (${rEntry.ch.title})`,
+                    stampChange: refStamps - beforeS,
+                    bankedChange: refBanked - beforeB,
+                    staffId: staff.staffId,
+                    staffName: staff.displayName,
+                    time: nowIso,
+                    dayKey,
+                    undone: false,
+                    undoneBy: null,
+                    undoReason: null,
+                    qualifiedReferrerId: null,
+                    challengeId: rEntry.ch.id,
+                    note: rEntry.ch.title
+                  }
+                });
+              }
+              refPopups.push({
+                id: 'POP-RCH-' + Date.now(),
+                iconType: 'gift',
+                badge: 'CHALLENGE COMPLETED',
+                title: rEntry.ch.title,
+                message: `You completed ${rEntry.ch.title} and unlocked ${rEntry.ch.rewardLabel}!`,
+                createdAt: nowIso
+              });
+            }
+          }
+        }
+
+        const nextRefTotalQual = (referrer.qualifiedReferrals || 0) + (countedInCycle ? 1 : 0);
+        const refBadgeRes = computeUpdatedBadges(referrer, {
+          qualifiedReferrals: nextRefTotalQual,
+          challengesCompleted: nextRefChallengesCompleted,
+          completedCards: (referrer.freeRedeemed || 0) + refBanked,
+          nowIso
+        });
+        refBadgeRes.newlyUnlocked.forEach(b => {
+          refPopups.push({
+            id: 'POP-BADGE-' + b.id + '-' + Date.now(),
+            iconType: 'gift',
+            badge: 'BADGE UNLOCKED',
+            title: b.name,
+            message: `You unlocked the ${b.name} achievement badge!`,
+            createdAt: nowIso
+          });
+        });
+
+        const nextRefWeekly = updatePeriodicStatsMap(referrer.weeklyStats, 'weekKey', weekKey, 0, null, 1);
+        const nextRefMonthly = updatePeriodicStatsMap(referrer.monthlyStats, 'monthKey', monthKey, 0, null, 1);
+
+        referrerUpdatePayload = {
+          stamps: refStamps,
+          bankedFreePlays: refBanked,
+          freeReady: refBanked > 0,
+          qualifiedReferrals: nextRefTotalQual,
           cycleRefCount: nextRefCycleCount,
           cycleRefClaimed: nextRefCycleClaimed,
+          badges: refBadgeRes.badges,
+          specialRewards: nextRefSpecialRewards.slice(0, 50),
+          challengesCompleted: nextRefChallengesCompleted,
+          weeklyStats: nextRefWeekly,
+          monthlyStats: nextRefMonthly,
           referralsList: updatedRefList,
-          recentHistory: nextRefHistory,
+          recentHistory: nextRefHistory.slice(0, 40),
           unreadPopups: refPopups.slice(-20),
           updatedAt: nowIso
+        };
+
+        refCommPayload = buildCommunityProfilePayload(
+          { ...referrer, ...referrerUpdatePayload },
+          refCommData,
+          {
+            now,
+            nowIso,
+            refDelta: 1,
+            stampsDelta: refBonusStampsDelta,
+            badges: refBadgeRes.badges
+          }
+        );
+      }
+
+      // 4. ALL WRITES AFTER ALL READS
+      tx.set(reqRef, {
+        id: requestId,
+        action: 'PAID_PLAY',
+        actorUid: staff.uid,
+        targetMemberId: cust.id,
+        createdAt: nowIso
+      });
+
+      tx.update(custRef, {
+        stamps: updatedCustomerSnapshot.stamps,
+        bankedFreePlays: updatedCustomerSnapshot.bankedFreePlays,
+        freeReady: updatedCustomerSnapshot.freeReady,
+        paidPlays: updatedCustomerSnapshot.paidPlays,
+        referredByRewarded: updatedCustomerSnapshot.referredByRewarded,
+        cycleRefCount: nextCustCycleCount,
+        cycleRefClaimed: nextCustCycleClaimed,
+        badges: updatedCustomerSnapshot.badges,
+        specialRewards: updatedCustomerSnapshot.specialRewards,
+        challengesCompleted: updatedCustomerSnapshot.challengesCompleted,
+        weeklyStats: updatedCustomerSnapshot.weeklyStats,
+        monthlyStats: updatedCustomerSnapshot.monthlyStats,
+        recentHistory: updatedCustomerSnapshot.recentHistory,
+        unreadPopups: updatedCustomerSnapshot.unreadPopups,
+        updatedAt: nowIso
+      });
+      tx.set(custCommRef, custCommPayload);
+
+      createdMainTxn = {
+        id: txnId,
+        customerId: cust.id,
+        customerName: cust.name,
+        type: 'PAID_PLAY',
+        delta: '+1 Stamp',
+        stampChange: mainStampChange,
+        bankedChange: mainBankedChange,
+        staffId: staff.staffId,
+        staffName: staff.displayName,
+        time: nowIso,
+        dayKey,
+        undone: false,
+        undoneBy: null,
+        undoReason: null,
+        qualifiedReferrerId: shouldQualifyReferral ? referrer.id : null,
+        qualifiedBonusGranted: grantBonusStamp,
+        qualifiedCountedInCycle: countedInCycle,
+        prevCycleRefCount: prevCustCycleCount,
+        prevCycleRefClaimed: prevCustCycleClaimed,
+        gameName,
+        score,
+        beatGame,
+        requestId
+      };
+      tx.set(doc(db, 'transactions', txnId), createdMainTxn);
+
+      challengeWrites.forEach(w => {
+        if (w.pRef) tx.set(w.pRef, w.data);
+        if (w.txnRef) tx.set(w.txnRef, w.txnData);
+      });
+
+      if (shouldQualifyReferral && referrerUpdatePayload) {
+        tx.update(referrerRef, referrerUpdatePayload);
+        tx.set(refCommRef, refCommPayload);
+        if (refBonusTxnPayload) tx.set(doc(db, 'transactions', refBonusTxnId), refBonusTxnPayload);
+        refChallengeWrites.forEach(w => {
+          if (w.pRef) tx.set(w.pRef, w.data);
+          if (w.txnRef) tx.set(w.txnRef, w.txnData);
         });
         tx.delete(doc(db, 'customers', referrer.id, 'pendingReferrals', cust.id));
       }
@@ -1418,6 +2088,7 @@ window.addPaidStamp = async () => {
         totalPaidPlays: increment(1),
         totalFreeRedeemed: increment(0),
         totalReferralBonuses: increment(grantBonusStamp ? 1 : 0),
+        totalChallengeBonuses: increment(totalChallengeBonusCount),
         updatedAt: nowIso
       }, { merge: true });
 
@@ -1427,24 +2098,34 @@ window.addPaidStamp = async () => {
         paidPlays: increment(1),
         freeRedeemed: increment(0),
         referralBonuses: increment(grantBonusStamp ? 1 : 0),
+        challengeBonuses: increment(totalChallengeBonusCount),
         updatedAt: nowIso
       }, { merge: true });
+
+      extraWriteOps = challengeWrites.length + refChallengeWrites.length;
     });
 
     state.verifiedToken = null;
+    state.pendingPlayRequestId = null;
+    state.pendingRedeemRequestId = null;
+    state.staffSelectedGame = '';
+    state.staffScoreInput = '';
+    state.staffBeatGame = false;
     state.rejected = false;
     state.scannedCustomer = null;
     state.staffLookupCache[updatedCustomerSnapshot.id] = updatedCustomerSnapshot;
     if (updatedCustomerSnapshot.mobile) state.staffLookupCache[updatedCustomerSnapshot.mobile] = updatedCustomerSnapshot;
-    trackFirebaseOps(2, bonusGrantedToReferrer ? 5 : 4);
+    trackFirebaseOps(4, 6 + extraWriteOps);
     if (createdMainTxn) state.shiftTxns.unshift(createdMainTxn);
     state.adminOverviewLoaded = false;
     state.adminTxnsLoaded = false;
+    state.adminChallengeProgressLoaded = false;
+    state.communityLoadedAt = 0;
 
     showToast(
       'success',
       `+1 Stamp Added to ${updatedCustomerSnapshot.name} (${updatedCustomerSnapshot.stamps}/9)`,
-      (updatedCustomerSnapshot.bankedFreePlays > 0 ? `${updatedCustomerSnapshot.bankedFreePlays} Free Play(s) Ready! ` : 'Ready for next player.') + bonusInfo
+      (updatedCustomerSnapshot.bankedFreePlays > 0 ? `${updatedCustomerSnapshot.bankedFreePlays} Free Play(s) Ready! ` : 'Ready for next player.') + bonusInfo + challengeNotice
     );
   } catch (err) {
     showToast('error', 'Stamp Failed', err.message || 'Could not save stamp.');
@@ -1469,6 +2150,8 @@ window.redeemFreePlay = async () => {
   const custId = state.scannedCustomer.id;
   const nowIso = new Date().toISOString();
   const dayKey = getDayKey();
+  const requestId = state.pendingRedeemRequestId || ('REQ-RED-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7).toUpperCase());
+  state.pendingRedeemRequestId = requestId;
   const txnId = 'TXN-FREE-' + Date.now() + '-' + Math.random().toString(36).slice(2, 5).toUpperCase();
 
   try {
@@ -1476,8 +2159,10 @@ window.redeemFreePlay = async () => {
     let createdTxn = null;
 
     await runTransaction(db, async (tx) => {
+      const reqRef = doc(db, 'processedRequests', requestId);
       const custRef = doc(db, 'customers', custId);
-      const custSnap = await tx.get(custRef);
+      const [reqSnap, custSnap] = await Promise.all([tx.get(reqRef), tx.get(custRef)]);
+      if (reqSnap.exists()) throw new Error('Redemption already processed (duplicate prevented).');
       if (!custSnap.exists()) throw new Error('Customer not found.');
       const cust = custSnap.data();
 
@@ -1517,6 +2202,14 @@ window.redeemFreePlay = async () => {
         updatedAt: nowIso
       };
 
+      tx.set(reqRef, {
+        id: requestId,
+        action: 'FREE_REDEEMED',
+        actorUid: staff.uid,
+        targetMemberId: cust.id,
+        createdAt: nowIso
+      });
+
       tx.update(custRef, {
         bankedFreePlays: nextBanked,
         freeReady: nextFreeReady,
@@ -1541,7 +2234,8 @@ window.redeemFreePlay = async () => {
         undone: false,
         undoneBy: null,
         undoReason: null,
-        qualifiedReferrerId: null
+        qualifiedReferrerId: null,
+        requestId
       };
       tx.set(doc(db, 'transactions', txnId), createdTxn);
 
@@ -1564,11 +2258,13 @@ window.redeemFreePlay = async () => {
     });
 
     state.verifiedToken = null;
+    state.pendingPlayRequestId = null;
+    state.pendingRedeemRequestId = null;
     state.rejected = false;
     state.scannedCustomer = null;
     state.staffLookupCache[updatedCustomerSnapshot.id] = updatedCustomerSnapshot;
     if (updatedCustomerSnapshot.mobile) state.staffLookupCache[updatedCustomerSnapshot.mobile] = updatedCustomerSnapshot;
-    trackFirebaseOps(1, 4);
+    trackFirebaseOps(2, 5);
     if (createdTxn) state.shiftTxns.unshift(createdTxn);
     state.adminOverviewLoaded = false;
     state.adminTxnsLoaded = false;
@@ -1576,6 +2272,119 @@ window.redeemFreePlay = async () => {
     showToast('success', 'Free Play Redeemed', `${updatedCustomerSnapshot.name} redeemed 1 free VR session. Ready for next player.`);
   } catch (err) {
     showToast('error', 'Redeem Failed', err.message || 'Could not redeem free play.');
+  } finally {
+    state.busy = false;
+    render();
+  }
+};
+
+window.redeemSpecialReward = async (rewardId) => {
+  if (!state.verifiedToken || !state.scannedCustomer || !state.staffProfile || state.busy) {
+    return showToast('error', 'Verification Needed', 'Verify customer photo first.');
+  }
+  state.busy = true;
+  render();
+
+  const staff = state.staffProfile;
+  const custId = state.scannedCustomer.id;
+  const nowIso = new Date().toISOString();
+  const dayKey = getDayKey();
+  const requestId = 'REQ-RWD-' + rewardId + '-' + custId;
+  const txnId = 'TXN-RWD-' + Date.now() + '-' + Math.random().toString(36).slice(2, 5).toUpperCase();
+
+  try {
+    let updatedCustomerSnapshot = null;
+    let redeemedTitle = '';
+
+    await runTransaction(db, async (tx) => {
+      const reqRef = doc(db, 'processedRequests', requestId);
+      const custRef = doc(db, 'customers', custId);
+      const [reqSnap, custSnap] = await Promise.all([tx.get(reqRef), tx.get(custRef)]);
+      if (reqSnap.exists()) throw new Error('This reward has already been redeemed.');
+      if (!custSnap.exists()) throw new Error('Customer not found.');
+      const cust = custSnap.data();
+
+      const rewards = Array.isArray(cust.specialRewards) ? [...cust.specialRewards] : [];
+      const idx = rewards.findIndex(r => r.id === rewardId && r.status === 'AVAILABLE');
+      if (idx === -1) throw new Error('Special reward not found or already redeemed.');
+
+      redeemedTitle = rewards[idx].title || 'Special Reward';
+      rewards[idx] = {
+        ...rewards[idx],
+        status: 'REDEEMED',
+        redeemedAt: nowIso,
+        redeemedBy: staff.staffId
+      };
+
+      const histEntry = {
+        id: txnId,
+        type: 'REWARD_REDEEMED',
+        delta: `Redeemed: ${redeemedTitle}`,
+        stampsAfter: cust.stamps || 0,
+        staffId: staff.staffId,
+        staffName: staff.displayName,
+        time: nowIso,
+        note: rewards[idx].challengeId || ''
+      };
+
+      const popups = [...(cust.unreadPopups || []), {
+        id: 'POP-RWD-' + Date.now(),
+        iconType: 'gift',
+        badge: 'REWARD REDEEMED',
+        title: redeemedTitle,
+        message: `Your special challenge reward "${redeemedTitle}" has been redeemed at the VR booth.`,
+        createdAt: nowIso
+      }].slice(-20);
+
+      updatedCustomerSnapshot = {
+        ...cust,
+        specialRewards: rewards,
+        recentHistory: [histEntry, ...(cust.recentHistory || [])].slice(0, 40),
+        unreadPopups: popups,
+        updatedAt: nowIso
+      };
+
+      tx.set(reqRef, {
+        id: requestId,
+        action: 'REWARD_REDEEMED',
+        actorUid: staff.uid,
+        targetMemberId: cust.id,
+        createdAt: nowIso
+      });
+      tx.update(custRef, {
+        specialRewards: rewards,
+        recentHistory: updatedCustomerSnapshot.recentHistory,
+        unreadPopups: popups,
+        updatedAt: nowIso
+      });
+      tx.set(doc(db, 'transactions', txnId), {
+        id: txnId,
+        customerId: cust.id,
+        customerName: cust.name,
+        type: 'REWARD_REDEEMED',
+        delta: redeemedTitle.slice(0, 58),
+        stampChange: 0,
+        bankedChange: 0,
+        staffId: staff.staffId,
+        staffName: staff.displayName,
+        time: nowIso,
+        dayKey,
+        undone: false,
+        undoneBy: null,
+        undoReason: null,
+        qualifiedReferrerId: null,
+        rewardId,
+        requestId
+      });
+    });
+
+    state.scannedCustomer = updatedCustomerSnapshot;
+    state.staffLookupCache[updatedCustomerSnapshot.id] = updatedCustomerSnapshot;
+    if (updatedCustomerSnapshot.mobile) state.staffLookupCache[updatedCustomerSnapshot.mobile] = updatedCustomerSnapshot;
+    state.adminTxnsLoaded = false;
+    showToast('success', 'Special Reward Redeemed', `${redeemedTitle} marked as redeemed for ${updatedCustomerSnapshot.name}.`);
+  } catch (err) {
+    showToast('error', 'Redeem Failed', err.message || 'Could not redeem reward.');
   } finally {
     state.busy = false;
     render();
@@ -1629,16 +2438,23 @@ window.confirmUndoTransaction = async (e, txnId) => {
       }
 
       const custRef = doc(db, 'customers', txn.customerId);
-      const custSnap = await tx.get(custRef);
+      const custCommRef = doc(db, 'communityProfiles', txn.customerId);
+      const [custSnap, custCommSnap] = await Promise.all([tx.get(custRef), tx.get(custCommRef)]);
       if (!custSnap.exists()) throw new Error('Customer not found.');
       const cust = custSnap.data();
 
       let referrerRef = null;
       let referrer = null;
+      let refCommRef = null;
+      let refCommSnap = null;
       if (txn.qualifiedReferrerId) {
         referrerRef = doc(db, 'customers', txn.qualifiedReferrerId);
-        const rSnap = await tx.get(referrerRef);
-        if (rSnap.exists()) referrer = rSnap.data();
+        refCommRef = doc(db, 'communityProfiles', txn.qualifiedReferrerId);
+        const [rSnap, rcSnap] = await Promise.all([tx.get(referrerRef), tx.get(refCommRef)]);
+        if (rSnap.exists()) {
+          referrer = rSnap.data();
+          refCommSnap = rcSnap;
+        }
       }
 
       let nextCounters = { stamps: cust.stamps || 0, bankedFreePlays: cust.bankedFreePlays || 0, freeReady: Boolean(cust.freeReady) };
@@ -1665,7 +2481,8 @@ window.confirmUndoTransaction = async (e, txnId) => {
         note: reason
       };
 
-      tx.update(custRef, {
+      const nextCustUpdated = {
+        ...cust,
         stamps: nextCounters.stamps,
         bankedFreePlays: nextCounters.bankedFreePlays,
         freeReady: nextCounters.freeReady,
@@ -1676,7 +2493,28 @@ window.confirmUndoTransaction = async (e, txnId) => {
         cycleRefClaimed: txn.type === 'PAID_PLAY' && txn.prevCycleRefClaimed !== undefined ? txn.prevCycleRefClaimed : Boolean(cust.cycleRefClaimed),
         recentHistory: [voidHist, ...(cust.recentHistory || [])].slice(0, 40),
         updatedAt: nowIso
+      };
+
+      tx.update(custRef, {
+        stamps: nextCustUpdated.stamps,
+        bankedFreePlays: nextCustUpdated.bankedFreePlays,
+        freeReady: nextCustUpdated.freeReady,
+        paidPlays: nextCustUpdated.paidPlays,
+        freeRedeemed: nextCustUpdated.freeRedeemed,
+        referredByRewarded: nextCustUpdated.referredByRewarded,
+        cycleRefCount: nextCustUpdated.cycleRefCount,
+        cycleRefClaimed: nextCustUpdated.cycleRefClaimed,
+        recentHistory: nextCustUpdated.recentHistory,
+        updatedAt: nowIso
       });
+
+      if (txn.type === 'PAID_PLAY') {
+        tx.set(custCommRef, buildCommunityProfilePayload(
+          nextCustUpdated,
+          custCommSnap.exists() ? custCommSnap.data() : null,
+          { nowIso, paidDelta: -1, stampsDelta: -1 }
+        ));
+      }
 
       // If this paid play had qualified a referral, reverse its cycle count / bonus stamp cleanly
       const reversedBonusStamp = Boolean(referrer && referrerRef && txn.qualifiedBonusGranted);
@@ -1696,12 +2534,13 @@ window.confirmUndoTransaction = async (e, txnId) => {
             ? Math.max(0, Number(referrer.cycleRefCount || 0) - 1)
             : Number(referrer.cycleRefCount || 0);
         const revCycleClaimed = reversedBonusStamp ? false : Boolean(referrer.cycleRefClaimed);
+        const nextQualRefs = Math.max(0, (referrer.qualifiedReferrals || 0) - (wasCounted ? 1 : 0));
 
         tx.update(referrerRef, {
           stamps: refRev.stamps,
           bankedFreePlays: refRev.bankedFreePlays,
           freeReady: refRev.freeReady,
-          qualifiedReferrals: Math.max(0, (referrer.qualifiedReferrals || 0) - (wasCounted ? 1 : 0)),
+          qualifiedReferrals: nextQualRefs,
           cycleRefCount: revCycleCount,
           cycleRefClaimed: revCycleClaimed,
           referralsList: revList,
@@ -1719,6 +2558,13 @@ window.confirmUndoTransaction = async (e, txnId) => {
             : (referrer.recentHistory || []),
           updatedAt: nowIso
         });
+        if (refCommRef) {
+          tx.set(refCommRef, buildCommunityProfilePayload(
+            { ...referrer, qualifiedReferrals: nextQualRefs },
+            refCommSnap?.exists() ? refCommSnap.data() : null,
+            { nowIso, refDelta: -1, stampsDelta: reversedBonusStamp ? -1 : 0 }
+          ));
+        }
         tx.set(doc(db, 'customers', referrer.id, 'pendingReferrals', cust.id), {
           refereeId: cust.id,
           refereeName: cust.name,
@@ -2151,6 +2997,7 @@ window.confirmDeleteCustomer = (memberId, memberName) => {
         });
         pendSnaps.docs.forEach(d => refsToDelete.push(d.ref));
         refsToDelete.push(doc(db, 'customers', memberId));
+        refsToDelete.push(doc(db, 'communityProfiles', memberId));
         refsToDelete.push(doc(db, 'referralCodes', memberId));
         if (custData?.ownerUid) {
           refsToDelete.push(doc(db, 'customerUidMap', custData.ownerUid));
@@ -2228,10 +3075,12 @@ window.executeClearAllData = async (e) => {
   render();
 
   try {
-    const [custSnaps, txnSnaps, dailySnaps] = await Promise.all([
+    const [custSnaps, txnSnaps, dailySnaps, commSnaps, progSnaps] = await Promise.all([
       trackedGetDocs(collection(db, 'customers')),
       trackedGetDocs(collection(db, 'transactions')),
-      trackedGetDocs(collection(db, 'stats_daily'))
+      trackedGetDocs(collection(db, 'stats_daily')),
+      trackedGetDocs(collection(db, 'communityProfiles')).catch(() => ({ docs: [] })),
+      trackedGetDocs(collection(db, 'challengeProgress')).catch(() => ({ docs: [] }))
     ]);
 
     const refsToDelete = [];
@@ -2247,6 +3096,8 @@ window.executeClearAllData = async (e) => {
     }
     txnSnaps.docs.forEach(d => refsToDelete.push(d.ref));
     dailySnaps.docs.forEach(d => refsToDelete.push(d.ref));
+    commSnaps.docs.forEach(d => refsToDelete.push(d.ref));
+    progSnaps.docs.forEach(d => refsToDelete.push(d.ref));
 
     await batchDeleteRefs(refsToDelete);
 
@@ -2363,6 +3214,662 @@ window.saveAdminSettings = async (e) => {
     render();
   } catch (err) {
     showToast('error', 'Save Failed', err.message);
+  }
+};
+
+// =========================================================================
+// 12B. ADMIN CHALLENGE MANAGEMENT, VR GAMES & COMMUNITY SYNC
+// =========================================================================
+window.openChallengeModal = (challengeId = '') => {
+  const existing = challengeId ? state.challenges.find(c => c.id === challengeId) : null;
+  const weekRange = getCurrentWeekDateRange();
+  const typeVal = existing?.type || 'UNIQUE_GAMES';
+  const rewardTypeVal = existing?.rewardType || 'STAMP';
+  const games = getActiveVrGamesList();
+
+  openModal(`
+    <form onsubmit="saveChallengeForm(event, '${escapeHtml(escapeJsArg(challengeId))}')" class="space-y-3.5">
+      <div class="flex items-center justify-between">
+        <h3 class="text-lg font-black text-slate-900">${existing ? 'Edit Weekly Challenge' : 'New Weekly Challenge'}</h3>
+        <button type="button" onclick="closeModal()" class="p-1.5 rounded-xl bg-slate-100 text-slate-500">${ICONS.x}</button>
+      </div>
+      <div>
+        <label class="text-xs font-bold text-slate-700 block mb-1">Challenge Title *</label>
+        <input id="ch-title" type="text" required maxlength="100" value="${escapeHtml(existing?.title || '')}" placeholder="e.g. VR Explorer Week: Play 3 Games"
+          class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm" />
+      </div>
+      <div>
+        <label class="text-xs font-bold text-slate-700 block mb-1">Description</label>
+        <textarea id="ch-desc" rows="2" maxlength="280" placeholder="What players need to do to earn this reward..."
+          class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2 text-sm">${escapeHtml(existing?.description || '')}</textarea>
+      </div>
+      <div class="grid grid-cols-2 gap-2.5">
+        <div>
+          <label class="text-xs font-bold text-slate-700 block mb-1">Challenge Type</label>
+          <select id="ch-type" onchange="onChallengeTypeChange(this.value)" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5 text-sm">
+            <option value="UNIQUE_GAMES" ${typeVal === 'UNIQUE_GAMES' ? 'selected' : ''}>Play Different VR Games</option>
+            <option value="REFERRALS_WEEK" ${typeVal === 'REFERRALS_WEEK' ? 'selected' : ''}>Bring New Friends</option>
+            <option value="GAME_SCORE_OR_BEAT" ${typeVal === 'GAME_SCORE_OR_BEAT' ? 'selected' : ''}>Beat Game / Target Score</option>
+          </select>
+        </div>
+        <div>
+          <label class="text-xs font-bold text-slate-700 block mb-1">Target Count</label>
+          <input id="ch-target-count" type="number" min="1" max="50" required value="${Number(existing?.targetCount || (typeVal === 'GAME_SCORE_OR_BEAT' ? 1 : 3))}"
+            class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm" />
+        </div>
+      </div>
+      <div id="ch-game-fields" class="${typeVal === 'GAME_SCORE_OR_BEAT' ? '' : 'hidden'} space-y-2.5 bg-slate-50 border border-slate-200 rounded-2xl p-3">
+        <div>
+          <label class="text-xs font-bold text-slate-700 block mb-1">Target VR Game</label>
+          <select id="ch-target-game" class="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-sm">
+            <option value="">Any VR Game</option>
+            ${games.map(g => `<option value="${escapeHtml(g.name)}" ${existing?.targetGame === g.name ? 'selected' : ''}>${escapeHtml(g.name)}</option>`).join('')}
+          </select>
+        </div>
+        <div class="grid grid-cols-2 gap-2.5 items-end">
+          <div>
+            <label class="text-xs font-bold text-slate-700 block mb-1">Target Score (Optional)</label>
+            <input id="ch-target-score" type="number" min="0" value="${existing?.targetScore ?? ''}" placeholder="e.g. 250000"
+              class="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-sm" />
+          </div>
+          <label class="flex items-center gap-2 bg-white border border-slate-200 rounded-xl px-3 py-2 cursor-pointer">
+            <input id="ch-require-beat" type="checkbox" ${existing?.requireBeat ? 'checked' : ''} class="w-4 h-4 accent-indigo-600" />
+            <span class="text-xs font-bold text-slate-800">Must Beat Game</span>
+          </label>
+        </div>
+      </div>
+      <div class="grid grid-cols-2 gap-2.5">
+        <div>
+          <label class="text-xs font-bold text-slate-700 block mb-1">Start Date *</label>
+          <input id="ch-start" type="date" required value="${escapeHtml(existing?.startDate || weekRange.startDate)}"
+            class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5 text-sm" />
+        </div>
+        <div>
+          <label class="text-xs font-bold text-slate-700 block mb-1">End Date *</label>
+          <input id="ch-end" type="date" required value="${escapeHtml(existing?.endDate || weekRange.endDate)}"
+            class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5 text-sm" />
+        </div>
+      </div>
+      <div class="grid grid-cols-2 gap-2.5">
+        <div>
+          <label class="text-xs font-bold text-slate-700 block mb-1">Reward Type</label>
+          <select id="ch-reward-type" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5 text-sm">
+            <option value="STAMP" ${rewardTypeVal === 'STAMP' ? 'selected' : ''}>Bonus Stamp(s)</option>
+            <option value="SPECIAL_REWARD" ${rewardTypeVal === 'SPECIAL_REWARD' ? 'selected' : ''}>Special Reward</option>
+          </select>
+        </div>
+        <div>
+          <label class="text-xs font-bold text-slate-700 block mb-1">Bonus Stamps (0-5)</label>
+          <input id="ch-reward-stamps" type="number" min="0" max="5" value="${Number(existing?.rewardStamps ?? 1)}"
+            class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm" />
+        </div>
+      </div>
+      <div>
+        <label class="text-xs font-bold text-slate-700 block mb-1">Reward Display Label *</label>
+        <input id="ch-reward-label" type="text" required maxlength="100" value="${escapeHtml(existing?.rewardLabel || '+1 Bonus Stamp')}" placeholder="e.g. +1 Bonus Stamp or Free 15-Min VR Upgrade"
+          class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm" />
+      </div>
+      <div class="grid grid-cols-2 gap-2.5">
+        <label class="flex items-center gap-2 bg-slate-50 border border-slate-200 rounded-xl p-2.5 cursor-pointer">
+          <input id="ch-active" type="checkbox" ${existing ? (existing.active ? 'checked' : '') : 'checked'} class="w-4 h-4 accent-indigo-600" />
+          <span class="text-xs font-bold text-slate-800">Active Now</span>
+        </label>
+        <label class="flex items-center gap-2 bg-slate-50 border border-slate-200 rounded-xl p-2.5 cursor-pointer">
+          <input id="ch-approval" type="checkbox" ${existing ? (existing.requiresApproval ? 'checked' : '') : 'checked'} class="w-4 h-4 accent-indigo-600" />
+          <span class="text-xs font-bold text-slate-800">Admin Approval</span>
+        </label>
+      </div>
+      <div class="grid grid-cols-2 gap-2.5 pt-1">
+        <button type="button" onclick="closeModal()" class="py-3 rounded-2xl bg-slate-100 text-slate-700 font-bold text-sm">Cancel</button>
+        <button type="submit" ${state.busy ? 'disabled' : ''} class="py-3 rounded-2xl vr-gradient text-white font-extrabold text-sm">
+          ${existing ? 'Update Challenge' : 'Create Challenge'}
+        </button>
+      </div>
+    </form>
+  `);
+};
+
+window.onChallengeTypeChange = (val) => {
+  const box = document.getElementById('ch-game-fields');
+  const countEl = document.getElementById('ch-target-count');
+  if (box) box.classList.toggle('hidden', val !== 'GAME_SCORE_OR_BEAT');
+  if (countEl && !state.editingChallengeId) {
+    countEl.value = val === 'GAME_SCORE_OR_BEAT' ? 1 : 3;
+  }
+};
+
+window.saveChallengeForm = async (e, existingId = '') => {
+  e.preventDefault();
+  if (!db || !state.staffProfile || state.staffProfile.role !== 'admin' || state.busy) return;
+
+  const title = document.getElementById('ch-title').value.trim();
+  const description = document.getElementById('ch-desc').value.trim();
+  const type = document.getElementById('ch-type').value;
+  const targetCount = Math.max(1, Math.min(100, parseInt(document.getElementById('ch-target-count').value, 10) || 1));
+  const targetGame = type === 'GAME_SCORE_OR_BEAT' ? (document.getElementById('ch-target-game').value.trim() || null) : null;
+  const rawScore = document.getElementById('ch-target-score')?.value.trim();
+  const targetScore = type === 'GAME_SCORE_OR_BEAT' && rawScore ? Math.max(0, Number(rawScore)) : null;
+  const requireBeat = type === 'GAME_SCORE_OR_BEAT' ? Boolean(document.getElementById('ch-require-beat')?.checked) : false;
+  const startDate = document.getElementById('ch-start').value;
+  const endDate = document.getElementById('ch-end').value;
+  const rewardType = document.getElementById('ch-reward-type').value;
+  const rewardStamps = rewardType === 'STAMP'
+    ? Math.max(1, Math.min(5, parseInt(document.getElementById('ch-reward-stamps').value, 10) || 1))
+    : 0;
+  const rewardLabel = document.getElementById('ch-reward-label').value.trim() || (rewardType === 'STAMP' ? `+${rewardStamps} Bonus Stamp` : 'Special Reward');
+  const active = Boolean(document.getElementById('ch-active').checked);
+  const requiresApproval = Boolean(document.getElementById('ch-approval').checked);
+
+  if (title.length < 2) return showToast('error', 'Title Required', 'Enter a challenge title.');
+  if (endDate < startDate) return showToast('error', 'Invalid Dates', 'End date must be on or after start date.');
+
+  state.busy = true;
+  closeModal();
+  render();
+
+  try {
+    const nowIso = new Date().toISOString();
+    const existing = existingId ? state.challenges.find(c => c.id === existingId) : null;
+    const chId = existingId || ('CH-' + Date.now() + '-' + Math.random().toString(36).slice(2, 5).toUpperCase());
+
+    await trackedSetDoc(doc(db, 'challenges', chId), {
+      id: chId,
+      title: title.slice(0, 100),
+      description: description.slice(0, 300),
+      type,
+      targetGame,
+      targetCount,
+      targetScore,
+      requireBeat,
+      rewardType,
+      rewardStamps,
+      rewardLabel: rewardLabel.slice(0, 100),
+      startDate,
+      endDate,
+      active,
+      requiresApproval,
+      createdBy: existing?.createdBy || state.staffProfile.staffId,
+      createdAt: existing?.createdAt || nowIso,
+      updatedAt: nowIso
+    });
+
+    await loadChallenges(true);
+    showToast('success', existing ? 'Challenge Updated' : 'Challenge Created', `${title} saved.`);
+  } catch (err) {
+    showToast('error', 'Save Failed', err.message || 'Could not save challenge.');
+  } finally {
+    state.busy = false;
+    render();
+  }
+};
+
+window.toggleChallengeActive = async (challengeId, currentActive) => {
+  if (!db || !state.staffProfile || state.staffProfile.role !== 'admin') return;
+  try {
+    await trackedUpdateDoc(doc(db, 'challenges', challengeId), {
+      active: !currentActive,
+      updatedAt: new Date().toISOString()
+    });
+    await loadChallenges(true);
+    showToast('info', 'Challenge Updated', `Challenge ${!currentActive ? 'activated' : 'deactivated'}.`);
+  } catch (err) {
+    showToast('error', 'Update Failed', err.message);
+  }
+};
+
+window.deleteChallenge = (challengeId, title) => {
+  showConfirmModal({
+    title: 'Delete Challenge?',
+    message: `Delete "${title}"? Existing player stamps or rewards already approved will remain safe.`,
+    confirmLabel: 'Delete Challenge',
+    danger: true,
+    onConfirm: async () => {
+      try {
+        await trackedDeleteDoc(doc(db, 'challenges', challengeId));
+        await loadChallenges(true);
+        showToast('success', 'Challenge Deleted', `${title} removed.`);
+      } catch (err) {
+        showToast('error', 'Delete Failed', err.message);
+      }
+    }
+  });
+};
+
+window.seedStarterChallenges = async () => {
+  if (!db || !state.staffProfile || state.staffProfile.role !== 'admin' || state.busy) return;
+  state.busy = true;
+  render();
+  try {
+    const nowIso = new Date().toISOString();
+    const { startDate, endDate } = getCurrentWeekDateRange();
+    const weekKey = getWeekKey();
+    const starters = [
+      {
+        id: `CH-EXPLORE-${weekKey}`,
+        title: 'VR Explorer Trio',
+        description: 'Play 3 different VR games this week to earn 1 bonus loyalty stamp.',
+        type: 'UNIQUE_GAMES',
+        targetGame: null,
+        targetCount: 3,
+        targetScore: null,
+        requireBeat: false,
+        rewardType: 'STAMP',
+        rewardStamps: 1,
+        rewardLabel: '+1 Bonus Stamp',
+        startDate,
+        endDate,
+        active: true,
+        requiresApproval: true
+      },
+      {
+        id: `CH-SQUAD-${weekKey}`,
+        title: 'Bring Your Squad (3 Friends)',
+        description: 'Refer 3 new friends who register and complete their 1st paid VR game this week.',
+        type: 'REFERRALS_WEEK',
+        targetGame: null,
+        targetCount: 3,
+        targetScore: null,
+        requireBeat: false,
+        rewardType: 'STAMP',
+        rewardStamps: 1,
+        rewardLabel: '+1 Bonus Stamp',
+        startDate,
+        endDate,
+        active: true,
+        requiresApproval: true
+      },
+      {
+        id: `CH-BOSS-${weekKey}`,
+        title: 'Beat Saber High Score Challenge',
+        description: 'Score 250,000+ or beat the stage in Beat Saber to unlock a special VR reward.',
+        type: 'GAME_SCORE_OR_BEAT',
+        targetGame: 'Beat Saber',
+        targetCount: 1,
+        targetScore: 250000,
+        requireBeat: false,
+        rewardType: 'SPECIAL_REWARD',
+        rewardStamps: 0,
+        rewardLabel: 'VIP VR Bonus Pass',
+        startDate,
+        endDate,
+        active: true,
+        requiresApproval: true
+      }
+    ];
+
+    for (const s of starters) {
+      await trackedSetDoc(doc(db, 'challenges', s.id), {
+        ...s,
+        createdBy: state.staffProfile.staffId,
+        createdAt: nowIso,
+        updatedAt: nowIso
+      });
+    }
+    await loadChallenges(true);
+    showToast('success', 'Starter Challenges Added', '3 weekly VR challenges created for this week.');
+  } catch (err) {
+    showToast('error', 'Failed', err.message);
+  } finally {
+    state.busy = false;
+    render();
+  }
+};
+
+window.reviewChallengeClaim = async (progressId, decision) => {
+  if (!db || !state.staffProfile || state.staffProfile.role !== 'admin' || state.busy) return;
+  const isApprove = decision === 'APPROVE';
+  state.busy = true;
+  render();
+
+  const admin = state.staffProfile;
+  const now = new Date();
+  const nowIso = now.toISOString();
+  const dayKey = getDayKey(now);
+  const requestId = `REQ-CHREV-${progressId}-${decision}`;
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const reqRef = doc(db, 'processedRequests', requestId);
+      const progRef = doc(db, 'challengeProgress', progressId);
+      const [reqSnap, progSnap] = await Promise.all([tx.get(reqRef), tx.get(progRef)]);
+      if (reqSnap.exists()) throw new Error('This challenge decision was already processed.');
+      if (!progSnap.exists()) throw new Error('Challenge progress record not found.');
+      const prog = progSnap.data();
+      if (prog.rewardGranted) throw new Error('Reward already granted for this challenge.');
+
+      const custRef = doc(db, 'customers', prog.memberId);
+      const custCommRef = doc(db, 'communityProfiles', prog.memberId);
+      const [custSnap, custCommSnap] = await Promise.all([tx.get(custRef), tx.get(custCommRef)]);
+      if (!custSnap.exists()) throw new Error('Customer record not found.');
+      const cust = custSnap.data();
+
+      if (!isApprove) {
+        tx.set(reqRef, {
+          id: requestId,
+          action: 'CHALLENGE_REJECT',
+          actorUid: admin.uid,
+          targetMemberId: cust.id,
+          createdAt: nowIso
+        });
+        tx.update(progRef, {
+          status: 'REJECTED',
+          reviewedAt: nowIso,
+          reviewedBy: admin.staffId,
+          reviewNote: 'Not verified by Admin',
+          updatedAt: nowIso
+        });
+        return;
+      }
+
+      // Approve & grant reward atomically
+      const chSnap = await tx.get(doc(db, 'challenges', prog.challengeId));
+      const chData = chSnap.exists() ? chSnap.data() : null;
+      const rewardType = chData?.rewardType || prog.rewardType || 'STAMP';
+      const rewardStamps = Math.max(1, Number(chData?.rewardStamps || 1));
+      const rewardLabel = chData?.rewardLabel || prog.rewardLabel || '+1 Bonus Stamp';
+
+      let nextStamps = cust.stamps || 0;
+      let nextBanked = cust.bankedFreePlays || 0;
+      let nextFreeReady = Boolean(cust.freeReady);
+      let nextCycleCount = Number(cust.cycleRefCount || 0);
+      let nextCycleClaimed = Boolean(cust.cycleRefClaimed);
+      let nextSpecialRewards = [...(cust.specialRewards || [])];
+      let nextHistory = [...(cust.recentHistory || [])];
+      let nextPopups = [...(cust.unreadPopups || [])];
+      let stampsDelta = 0;
+      let bankedDelta = 0;
+      let chTxnId = 'TXN-CH-' + Date.now() + '-' + Math.random().toString(36).slice(2, 5).toUpperCase();
+
+      if (rewardType === 'SPECIAL_REWARD') {
+        const rId = 'RWD-' + Date.now() + '-' + Math.random().toString(36).slice(2, 5).toUpperCase();
+        nextSpecialRewards.unshift({
+          id: rId,
+          title: rewardLabel,
+          challengeId: prog.challengeId,
+          status: 'AVAILABLE',
+          issuedAt: nowIso,
+          redeemedAt: null,
+          redeemedBy: null
+        });
+        nextHistory.unshift({
+          id: chTxnId,
+          type: 'CHALLENGE_BONUS',
+          delta: `Reward: ${rewardLabel}`,
+          stampsAfter: nextStamps,
+          staffId: admin.staffId,
+          staffName: admin.displayName,
+          time: nowIso,
+          challengeId: prog.challengeId,
+          note: prog.challengeTitle
+        });
+        nextPopups.push({
+          id: 'POP-CHAPP-' + Date.now(),
+          iconType: 'gift',
+          badge: 'CHALLENGE APPROVED',
+          title: prog.challengeTitle,
+          message: `Approved! You unlocked "${rewardLabel}". Open My Rewards to redeem at the booth!`,
+          createdAt: nowIso
+        });
+      } else {
+        const res = applyStampsToAccount(nextStamps, nextBanked, rewardStamps);
+        stampsDelta = res.stamps - nextStamps;
+        bankedDelta = res.bankedFreePlays - nextBanked;
+        nextStamps = res.stamps;
+        nextBanked = res.bankedFreePlays;
+        nextFreeReady = res.freeReady;
+        if (bankedDelta > 0) {
+          nextCycleCount = 0;
+          nextCycleClaimed = false;
+        }
+        nextHistory.unshift({
+          id: chTxnId,
+          type: 'CHALLENGE_BONUS',
+          delta: `+${rewardStamps} Bonus Stamp (${prog.challengeTitle})`,
+          stampsAfter: nextStamps,
+          staffId: admin.staffId,
+          staffName: admin.displayName,
+          time: nowIso,
+          challengeId: prog.challengeId,
+          note: prog.challengeTitle
+        });
+        nextPopups.push({
+          id: 'POP-CHAPP-' + Date.now(),
+          iconType: 'gift',
+          badge: 'CHALLENGE APPROVED',
+          title: prog.challengeTitle,
+          message: `Approved! +${rewardStamps} bonus stamp(s) added to your loyalty card.${bankedDelta > 0 ? ' Your 10th Free Play is now READY!' : ''}`,
+          createdAt: nowIso
+        });
+      }
+
+      const nextChallengesCompleted = Number(cust.challengesCompleted || 0) + 1;
+      const badgeRes = computeUpdatedBadges(cust, {
+        challengesCompleted: nextChallengesCompleted,
+        completedCards: (cust.freeRedeemed || 0) + nextBanked,
+        nowIso
+      });
+      badgeRes.newlyUnlocked.forEach(b => {
+        nextPopups.push({
+          id: 'POP-BADGE-' + b.id + '-' + Date.now(),
+          iconType: 'gift',
+          badge: 'BADGE UNLOCKED',
+          title: b.name,
+          message: `You unlocked the ${b.name} badge!`,
+          createdAt: nowIso
+        });
+      });
+
+      const updatedCust = {
+        ...cust,
+        stamps: nextStamps,
+        bankedFreePlays: nextBanked,
+        freeReady: nextFreeReady,
+        cycleRefCount: nextCycleCount,
+        cycleRefClaimed: nextCycleClaimed,
+        badges: badgeRes.badges,
+        specialRewards: nextSpecialRewards.slice(0, 50),
+        challengesCompleted: nextChallengesCompleted,
+        recentHistory: nextHistory.slice(0, 40),
+        unreadPopups: nextPopups.slice(-20),
+        updatedAt: nowIso
+      };
+
+      tx.set(reqRef, {
+        id: requestId,
+        action: 'CHALLENGE_APPROVE',
+        actorUid: admin.uid,
+        targetMemberId: cust.id,
+        createdAt: nowIso
+      });
+      tx.update(progRef, {
+        status: 'APPROVED',
+        rewardGranted: true,
+        reviewedAt: nowIso,
+        reviewedBy: admin.staffId,
+        reviewNote: 'Approved by Admin',
+        updatedAt: nowIso
+      });
+      tx.update(custRef, {
+        stamps: updatedCust.stamps,
+        bankedFreePlays: updatedCust.bankedFreePlays,
+        freeReady: updatedCust.freeReady,
+        cycleRefCount: updatedCust.cycleRefCount,
+        cycleRefClaimed: updatedCust.cycleRefClaimed,
+        badges: updatedCust.badges,
+        specialRewards: updatedCust.specialRewards,
+        challengesCompleted: updatedCust.challengesCompleted,
+        recentHistory: updatedCust.recentHistory,
+        unreadPopups: updatedCust.unreadPopups,
+        updatedAt: nowIso
+      });
+      tx.set(custCommRef, buildCommunityProfilePayload(
+        updatedCust,
+        custCommSnap.exists() ? custCommSnap.data() : null,
+        {
+          now,
+          nowIso,
+          stampsDelta: rewardType === 'STAMP' ? rewardStamps : 0,
+          challengeDelta: 1,
+          badges: badgeRes.badges
+        }
+      ));
+      tx.set(doc(db, 'transactions', chTxnId), {
+        id: chTxnId,
+        customerId: cust.id,
+        customerName: cust.name,
+        type: 'CHALLENGE_BONUS',
+        delta: (rewardType === 'STAMP' ? `+${rewardStamps} Stamp (${prog.challengeTitle})` : `Reward: ${rewardLabel}`).slice(0, 60),
+        stampChange: stampsDelta,
+        bankedChange: bankedDelta,
+        staffId: admin.staffId,
+        staffName: admin.displayName,
+        time: nowIso,
+        dayKey,
+        undone: false,
+        undoneBy: null,
+        undoReason: null,
+        qualifiedReferrerId: null,
+        challengeId: prog.challengeId,
+        requestId,
+        note: prog.challengeTitle
+      });
+      tx.set(doc(db, 'stats', 'summary'), {
+        totalMembers: increment(0),
+        totalPaidPlays: increment(0),
+        totalFreeRedeemed: increment(0),
+        totalReferralBonuses: increment(0),
+        totalChallengeBonuses: increment(1),
+        updatedAt: nowIso
+      }, { merge: true });
+      tx.set(doc(db, 'stats_daily', dayKey), {
+        dayKey,
+        newSignups: increment(0),
+        paidPlays: increment(0),
+        freeRedeemed: increment(0),
+        referralBonuses: increment(0),
+        challengeBonuses: increment(1),
+        updatedAt: nowIso
+      }, { merge: true });
+    });
+
+    state.adminChallengeProgressLoaded = false;
+    state.adminOverviewLoaded = false;
+    state.adminTxnsLoaded = false;
+    state.communityLoadedAt = 0;
+    await loadAdminChallengeProgress(true);
+    showToast('success', isApprove ? 'Challenge Approved' : 'Claim Rejected', isApprove ? 'Reward credited to member!' : 'Submission marked rejected.');
+  } catch (err) {
+    showToast('error', 'Action Failed', err.message || 'Could not update challenge claim.');
+  } finally {
+    state.busy = false;
+    render();
+  }
+};
+
+window.addVrGame = async (e) => {
+  e.preventDefault();
+  if (!db || !state.staffProfile || state.staffProfile.role !== 'admin') return;
+  const name = document.getElementById('new-vr-game-name')?.value.trim();
+  const category = document.getElementById('new-vr-game-cat')?.value.trim() || 'VR';
+  if (!name) return;
+  const id = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 48) || ('game-' + Date.now());
+  const nowIso = new Date().toISOString();
+  try {
+    await trackedSetDoc(doc(db, 'vrGames', id), {
+      id,
+      name: name.slice(0, 80),
+      category: category.slice(0, 40),
+      active: true,
+      sortOrder: (state.vrGames?.length || 0) + 1,
+      createdAt: nowIso,
+      updatedAt: nowIso
+    });
+    document.getElementById('new-vr-game-name').value = '';
+    await loadVrGames(true);
+    showToast('success', 'VR Game Added', `${name} added to booth selector.`);
+  } catch (err) {
+    showToast('error', 'Add Game Failed', err.message);
+  }
+};
+
+window.toggleVrGameActive = async (gameId, curActive) => {
+  if (!db || !state.staffProfile || state.staffProfile.role !== 'admin') return;
+  const existing = state.vrGames.find(g => g.id === gameId);
+  const nowIso = new Date().toISOString();
+  try {
+    await trackedSetDoc(doc(db, 'vrGames', gameId), {
+      id: gameId,
+      name: existing?.name || gameId,
+      category: existing?.category || 'VR',
+      active: !curActive,
+      sortOrder: existing?.sortOrder || 1,
+      createdAt: existing?.createdAt || nowIso,
+      updatedAt: nowIso
+    });
+    await loadVrGames(true);
+  } catch (err) {
+    showToast('error', 'Update Failed', err.message);
+  }
+};
+
+window.seedDefaultVrGames = async () => {
+  if (!db || !state.staffProfile || state.staffProfile.role !== 'admin') return;
+  const nowIso = new Date().toISOString();
+  try {
+    for (const g of DEFAULT_VR_GAMES) {
+      await trackedSetDoc(doc(db, 'vrGames', g.id), {
+        ...g,
+        createdAt: nowIso,
+        updatedAt: nowIso
+      });
+    }
+    await loadVrGames(true);
+    showToast('success', 'VR Catalog Synced', `${DEFAULT_VR_GAMES.length} VR games saved.`);
+  } catch (err) {
+    showToast('error', 'Sync Failed', err.message);
+  }
+};
+
+window.syncAllCustomersToCommunity = async () => {
+  if (!db || !state.staffProfile || state.staffProfile.role !== 'admin' || state.busy) return;
+  state.busy = true;
+  render();
+  try {
+    const [custSnaps, commSnaps] = await Promise.all([
+      trackedGetDocs(collection(db, 'customers')),
+      trackedGetDocs(collection(db, 'communityProfiles'))
+    ]);
+    const existingMap = new Map(commSnaps.docs.map(d => [d.id, d.data()]));
+    const nowIso = new Date().toISOString();
+    let count = 0;
+
+    const docs = custSnaps.docs;
+    for (let i = 0; i < docs.length; i += 350) {
+      const batch = writeBatch(db);
+      docs.slice(i, i + 350).forEach(d => {
+        const cust = d.data();
+        const prevComm = existingMap.get(cust.id) || null;
+        const badgeRes = computeUpdatedBadges(cust, { nowIso });
+        const payload = buildCommunityProfilePayload(
+          { ...cust, badges: badgeRes.badges },
+          prevComm,
+          { nowIso, badges: badgeRes.badges }
+        );
+        batch.set(doc(db, 'communityProfiles', cust.id), payload);
+        count += 1;
+      });
+      await batch.commit();
+      trackFirebaseOps(0, count);
+    }
+
+    state.communityLoadedAt = 0;
+    await loadCommunityProfiles(true);
+    showToast('success', 'Leaderboard Synced', `Synced ${count} member(s) to the VR Community Leaderboard.`);
+  } catch (err) {
+    showToast('error', 'Sync Failed', err.message);
+  } finally {
+    state.busy = false;
+    render();
   }
 };
 
@@ -2611,6 +4118,13 @@ function getCurrentCardStampTypes(cust) {
     } else if (h.type === 'REFERRAL_BONUS') {
       if (slots.length >= 9) slots = ['ref'];
       else slots.push('ref');
+    } else if (h.type === 'CHALLENGE_BONUS') {
+      const m = String(h.delta || '').match(/\+(\d+)\s*(Bonus\s*)?Stamp/i);
+      const count = m ? Math.max(1, parseInt(m[1], 10)) : (String(h.delta || '').includes('Stamp') ? 1 : 0);
+      for (let k = 0; k < count; k++) {
+        if (slots.length >= 9) slots = ['chal'];
+        else slots.push('chal');
+      }
     } else if (h.type === 'VOID') {
       if (h.delta === 'Undid PAID_PLAY' || h.delta === 'Referral Bonus Reversed') {
         if (slots.length > 0) slots.pop();
@@ -2651,12 +4165,59 @@ function getEffectiveCycleStatus(cust, stampTypes) {
   const types = stampTypes || getCurrentCardStampTypes(cust);
   const hasRefOnCard = types.includes('ref');
   const rawClaimed = Boolean(cust.cycleRefClaimed);
-  // Once an old card is completed (9/9) or a new card starts without its own referral stamp,
-  // reset display back to the 3-friend referral prompt.
   const cycleClaimed = rawClaimed && !showAllNine && hasRefOnCard;
   const cycleCount = cycleClaimed ? 3 : (showAllNine && rawClaimed ? 0 : Number(cust.cycleRefCount || 0));
   return { cycleClaimed, cycleCount };
 }
+
+function renderCustomerCommunityBanner(cust) {
+  const badgesCount = getBadgeProgressList(cust).filter(b => b.unlocked).length;
+  const availSpecial = (cust.specialRewards || []).filter(r => r.status === 'AVAILABLE').length;
+  const totalRewardsReady = (cust.bankedFreePlays || 0) + availSpecial;
+  const weekPlays = cust.weeklyStats?.weekKey === getWeekKey() ? Number(cust.weeklyStats?.plays || 0) : 0;
+
+  return `
+    <div class="max-w-md mx-auto vr-cyber text-white rounded-3xl p-4 shadow-md space-y-3">
+      <div class="flex items-center justify-between gap-3">
+        <div class="flex items-center gap-3 min-w-0">
+          <img src="${cust.photo}" alt="${escapeHtml(cust.name)}" class="w-11 h-11 rounded-2xl object-cover border-2 border-indigo-400/70 flex-shrink-0 bg-slate-800" />
+          <div class="min-w-0">
+            <div class="flex items-center gap-1.5">
+              <span class="text-[10px] font-black uppercase tracking-wider text-cyan-300">VR Community</span>
+              <span class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-white/10 text-amber-300 font-bold">${escapeHtml(cust.id)}</span>
+            </div>
+            <p class="text-sm font-black truncate">${escapeHtml(cust.name)}</p>
+          </div>
+        </div>
+        <button onclick="openCustomerSection('REWARDS', 'REWARDS')" class="px-2.5 py-1.5 rounded-xl text-left ${totalRewardsReady > 0 ? 'bg-amber-400 text-slate-950' : 'bg-white/10 text-white'} flex-shrink-0">
+          <p class="text-[9px] font-extrabold uppercase opacity-80">Rewards</p>
+          <p class="text-xs font-black">${totalRewardsReady} Ready</p>
+        </button>
+      </div>
+      <div class="grid grid-cols-3 gap-2 text-center">
+        <button onclick="openCustomerSection('CHALLENGES')" class="rounded-xl bg-white/10 hover:bg-white/15 px-2 py-2 transition">
+          <p class="text-[10px] text-slate-300 font-bold">This Week</p>
+          <p class="text-xs font-black text-cyan-300 mt-0.5">${weekPlays} Plays</p>
+        </button>
+        <button onclick="openCustomerSection('COMMUNITY', 'ACHIEVEMENTS')" class="rounded-xl bg-white/10 hover:bg-white/15 px-2 py-2 transition">
+          <p class="text-[10px] text-slate-300 font-bold">Badges</p>
+          <p class="text-xs font-black text-amber-300 mt-0.5">${badgesCount}/${BADGE_CATALOG.length}</p>
+        </button>
+        <button onclick="openCustomerSection('COMMUNITY', 'LEADERBOARD')" class="rounded-xl bg-white/10 hover:bg-white/15 px-2 py-2 transition">
+          <p class="text-[10px] text-slate-300 font-bold">Referrals</p>
+          <p class="text-xs font-black text-emerald-300 mt-0.5">${cust.qualifiedReferrals || 0} Joined</p>
+        </button>
+      </div>
+    </div>
+  `;
+}
+
+window.openCustomerSection = (tab, subTab = '') => {
+  state.customerTab = tab;
+  if (tab === 'COMMUNITY' && subTab) state.communitySubTab = subTab;
+  if (tab === 'REWARDS' && subTab) state.rewardsSubTab = subTab;
+  render();
+};
 
 function renderLoyaltyCard(cust) {
   const banked = cust.bankedFreePlays || 0;
@@ -2666,6 +4227,7 @@ function renderLoyaltyCard(cust) {
   const stampTypes = getCurrentCardStampTypes(cust);
   const paidStampCount = stampTypes.filter(t => t === 'paid').length;
   const refStampCount = stampTypes.filter(t => t === 'ref').length;
+  const chalStampCount = stampTypes.filter(t => t === 'chal').length;
   const completedCards = (cust.freeRedeemed || 0) + banked;
   const usingCardNumber = showAllNine ? Math.max(1, completedCards) : (completedCards + 1);
   const { cycleClaimed, cycleCount } = getEffectiveCycleStatus(cust, stampTypes);
@@ -2681,6 +4243,11 @@ function renderLoyaltyCard(cust) {
       boxesHTML += `<div class="aspect-square rounded-xl border-2 border-indigo-500 bg-indigo-600 text-white shadow-sm flex flex-col items-center justify-center p-1" title="Referral Bonus Stamp #${i}">
            <img src="./pdvr_logo-D3KNpztM.png" alt="Referral Stamp" class="w-6 h-6 rounded-md object-cover border border-white/40" />
            <span class="text-[8px] font-black tracking-wide leading-none mt-0.5">REFER</span>
+         </div>`;
+    } else if (kind === 'chal') {
+      boxesHTML += `<div class="aspect-square rounded-xl border-2 border-emerald-500 bg-emerald-600 text-white shadow-sm flex flex-col items-center justify-center p-1" title="Challenge Bonus Stamp #${i}">
+           <img src="./pdvr_logo-D3KNpztM.png" alt="Challenge Stamp" class="w-6 h-6 rounded-md object-cover border border-white/40" />
+           <span class="text-[8px] font-black tracking-wide leading-none mt-0.5">BONUS</span>
          </div>`;
     } else {
       boxesHTML += `<div class="aspect-square rounded-xl flex items-center justify-center font-bold text-xs sm:text-sm border border-[#E2D6BE] bg-white/75 text-[#9C8B6C]">
@@ -2702,13 +4269,15 @@ function renderLoyaltyCard(cust) {
 
   return `
     <div class="max-w-md mx-auto space-y-3">
+      ${renderCustomerCommunityBanner(cust)}
+
       <div class="rounded-3xl overflow-hidden border border-[#E2D6BE] shadow-sm bg-[#F5EFE2] text-slate-900">
         <!-- Warm Cream Split Header: Left Details + Large Bold Amber ID | Right Tap-to-Zoom QR -->
         <div class="bg-[#EADFC8] px-4 py-4 border-b border-[#DFD2B6] flex items-center justify-between gap-3">
           <div class="min-w-0 flex-1 space-y-1.5">
             <div class="inline-flex items-center gap-1.5">
               <img src="./pdvr_logo-D3KNpztM.png" alt="PDVR" class="w-5 h-5 rounded-md object-cover border border-white/80" />
-              <span class="text-[10px] font-black uppercase tracking-[0.18em] text-[#6E5F44]">PDVR Gaming</span>
+              <span class="text-[10px] font-black uppercase tracking-[0.18em] text-[#6E5F44]">My Loyalty Card</span>
             </div>
             <h2 class="text-base font-bold text-slate-950 leading-snug break-words">
               ${escapeHtml(cust.name)}
@@ -2755,7 +4324,7 @@ function renderLoyaltyCard(cust) {
 
           <div class="space-y-2">
             <div class="flex items-center justify-between text-[11px] font-bold text-[#6E5F44]">
-              <span>${paidStampCount} Paid • ${refStampCount} Referred</span>
+              <span>${paidStampCount} Paid • ${refStampCount} Ref${chalStampCount > 0 ? ` • ${chalStampCount} Bonus` : ''}</span>
               <span>${stampTypes.length}/9 Stamps</span>
             </div>
             <div class="grid grid-cols-5 gap-2">${boxesHTML}</div>
@@ -2777,10 +4346,46 @@ function renderLoyaltyCard(cust) {
         </div>
       </div>
 
-      <!-- Two Clean Bottom Action Tiles (Apple Wallet Style) -->
+      <!-- Quick Links to Community & Dashboard Sections -->
+      <div class="grid grid-cols-2 gap-2.5">
+        <button onclick="openCustomerSection('CHALLENGES')"
+          class="bg-white border border-slate-200 rounded-2xl p-3.5 text-left hover:border-indigo-300 shadow-sm transition flex items-center gap-3">
+          <span class="w-9 h-9 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center flex-shrink-0">${ICONS.target}</span>
+          <div class="min-w-0">
+            <p class="text-xs font-black text-slate-900 truncate">Weekly Challenges</p>
+            <p class="text-[10px] text-slate-500 truncate">Earn bonus stamps</p>
+          </div>
+        </button>
+        <button onclick="openCustomerSection('COMMUNITY', 'LEADERBOARD')"
+          class="bg-white border border-slate-200 rounded-2xl p-3.5 text-left hover:border-amber-300 shadow-sm transition flex items-center gap-3">
+          <span class="w-9 h-9 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center flex-shrink-0">${ICONS.trophy}</span>
+          <div class="min-w-0">
+            <p class="text-xs font-black text-slate-900 truncate">Leaderboard</p>
+            <p class="text-[10px] text-slate-500 truncate">Top VR gamers</p>
+          </div>
+        </button>
+        <button onclick="openCustomerSection('COMMUNITY', 'REFERRALS')"
+          class="bg-white border border-slate-200 rounded-2xl p-3.5 text-left hover:border-emerald-300 shadow-sm transition flex items-center gap-3">
+          <span class="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center flex-shrink-0">${ICONS.users}</span>
+          <div class="min-w-0">
+            <p class="text-xs font-black text-slate-900 truncate">My Referral Code</p>
+            <p class="text-[10px] text-slate-500 font-mono truncate">${escapeHtml(cust.id)}</p>
+          </div>
+        </button>
+        <button onclick="openCustomerSection('REWARDS', 'HISTORY')"
+          class="bg-white border border-slate-200 rounded-2xl p-3.5 text-left hover:border-cyan-300 shadow-sm transition flex items-center gap-3">
+          <span class="w-9 h-9 rounded-xl bg-cyan-50 text-cyan-700 flex items-center justify-center flex-shrink-0">${ICONS.history}</span>
+          <div class="min-w-0">
+            <p class="text-xs font-black text-slate-900 truncate">My Game History</p>
+            <p class="text-[10px] text-slate-500 truncate">${cust.paidPlays || 0} sessions</p>
+          </div>
+        </button>
+      </div>
+
+      <!-- Two Clean Bottom Invite Tiles -->
       <div class="grid grid-cols-2 gap-3">
         <button onclick="shareWhatsApp('${escapeHtml(escapeJsArg(cust.id))}')"
-          class="bg-white border border-slate-200 rounded-2xl p-4 text-left hover:border-emerald-300 shadow-sm transition space-y-2">
+          class="bg-white border border-slate-200 rounded-2xl p-3.5 text-left hover:border-emerald-300 shadow-sm transition space-y-1.5">
           <span class="w-8 h-8 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center">${ICONS.share}</span>
           <div>
             <p class="text-xs font-black text-slate-900 leading-snug">Invite on WhatsApp</p>
@@ -2788,7 +4393,7 @@ function renderLoyaltyCard(cust) {
           </div>
         </button>
         <button onclick="nativeShareInvite('${escapeHtml(escapeJsArg(cust.id))}')"
-          class="bg-white border border-slate-200 rounded-2xl p-4 text-left hover:border-[#B9A47C] shadow-sm transition space-y-2">
+          class="bg-white border border-slate-200 rounded-2xl p-3.5 text-left hover:border-[#B9A47C] shadow-sm transition space-y-1.5">
           <span class="w-8 h-8 rounded-full bg-[#F5EFE2] text-[#6E5F44] flex items-center justify-center">${ICONS.copy}</span>
           <div>
             <p class="text-xs font-black text-slate-900 leading-snug">Share Invite Link</p>
@@ -2802,6 +4407,440 @@ function renderLoyaltyCard(cust) {
         <button onclick="switchCustomerPass()" class="text-xs font-bold text-slate-500 hover:text-slate-800 underline">
           Sign Out / Switch Loyalty Card
         </button>
+      </div>
+    </div>
+  `;
+}
+
+function renderCustomerChallengesSection(cust) {
+  if (!state.challengesLoaded) loadChallenges();
+  if (state.myChallengeProgressLoadedFor !== cust.id) loadMyChallengeProgress(cust.id);
+
+  const todayKey = getDayKey();
+  const activeChallenges = (state.challenges || []).filter(ch => isChallengeActiveOnDay(ch, todayKey));
+
+  return `
+    <div class="max-w-md mx-auto space-y-4">
+      <div class="vr-cyber text-white rounded-3xl p-5 space-y-2 shadow-md">
+        <div class="flex items-center justify-between gap-2">
+          <div class="flex items-center gap-2">
+            <span class="w-8 h-8 rounded-xl bg-indigo-500/30 border border-indigo-400/40 text-cyan-300 flex items-center justify-center">${ICONS.target}</span>
+            <div>
+              <h2 class="text-base font-black">Weekly VR Challenges</h2>
+              <p class="text-[11px] text-slate-300">Complete challenges to earn bonus stamps &amp; rewards</p>
+            </div>
+          </div>
+          <button onclick="loadChallenges(true); loadMyChallengeProgress('${escapeHtml(escapeJsArg(cust.id))}', true);"
+            class="px-2.5 py-1 rounded-xl bg-white/10 text-[11px] font-bold text-cyan-300">
+            Refresh
+          </button>
+        </div>
+      </div>
+
+      ${activeChallenges.length === 0 ? `
+        <div class="app-card rounded-3xl p-6 text-center space-y-2">
+          <div class="w-12 h-12 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center mx-auto">${ICONS.gamepad}</div>
+          <p class="text-sm font-black text-slate-900">No Active Weekly Challenges Yet</p>
+          <p class="text-xs text-slate-500">Check back soon! Our VR arena launches fresh weekly challenges every week.</p>
+        </div>
+      ` : activeChallenges.map(ch => {
+    const prog = state.myChallengeProgress[ch.id] || null;
+    const status = prog?.status || 'IN_PROGRESS';
+    const target = Number(ch.targetCount || 1);
+    const cur = Math.min(target, Number(prog?.progressCount || 0));
+    const pct = status === 'APPROVED' ? 100 : Math.min(100, Math.round((cur / target) * 100));
+    const badgeCls = status === 'APPROVED'
+      ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
+      : status === 'PENDING_APPROVAL'
+        ? 'bg-amber-100 text-amber-800 border-amber-200'
+        : status === 'REJECTED'
+          ? 'bg-rose-100 text-rose-700 border-rose-200'
+          : 'bg-indigo-50 text-indigo-700 border-indigo-200';
+    const statusLabel = status === 'APPROVED'
+      ? 'APPROVED & REWARDED'
+      : status === 'PENDING_APPROVAL'
+        ? 'PENDING ADMIN APPROVAL'
+        : status === 'REJECTED'
+          ? 'NEEDS RETRY'
+          : 'IN PROGRESS';
+
+    return `
+          <div class="app-card rounded-3xl p-4 space-y-3">
+            <div class="flex items-start justify-between gap-2">
+              <div class="min-w-0">
+                <span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase bg-slate-100 text-slate-600">
+                  ${escapeHtml(CHALLENGE_TYPE_META[ch.type]?.shortLabel || ch.type)}
+                </span>
+                <h3 class="text-sm font-black text-slate-900 mt-1">${escapeHtml(ch.title)}</h3>
+              </div>
+              <span class="px-2.5 py-1 rounded-full border text-[10px] font-black flex-shrink-0 ${badgeCls}">
+                ${statusLabel}
+              </span>
+            </div>
+
+            ${ch.description ? `<p class="text-xs text-slate-600 leading-relaxed">${escapeHtml(ch.description)}</p>` : ''}
+
+            <div class="flex flex-wrap items-center gap-2 text-[11px] font-bold">
+              <span class="px-2.5 py-1 rounded-xl bg-amber-50 text-amber-800 border border-amber-200">
+                Reward: ${escapeHtml(ch.rewardLabel)}
+              </span>
+              <span class="text-slate-500">Ends ${escapeHtml(ch.endDate)}</span>
+              ${ch.targetGame ? `<span class="text-indigo-600">Game: ${escapeHtml(ch.targetGame)}</span>` : ''}
+              ${ch.targetScore ? `<span class="text-indigo-600">Target Score: ${Number(ch.targetScore).toLocaleString()}</span>` : ''}
+            </div>
+
+            <div class="space-y-1">
+              <div class="flex justify-between text-[11px] font-bold text-slate-600">
+                <span>${ch.type === 'UNIQUE_GAMES' ? 'Different VR Games' : ch.type === 'REFERRALS_WEEK' ? 'Qualified Friends' : 'Completion'}</span>
+                <span>${status === 'APPROVED' ? `${target}/${target}` : `${cur}/${target}`} (${pct}%)</span>
+              </div>
+              <div class="h-2.5 bg-slate-100 rounded-full overflow-hidden">
+                <div class="h-full ${status === 'APPROVED' ? 'bg-emerald-500' : 'vr-gradient'} rounded-full transition-all" style="width:${Math.max(4, pct)}%"></div>
+              </div>
+              ${prog?.uniqueGames?.length ? `<p class="text-[10px] text-slate-500">Played: ${prog.uniqueGames.map(escapeHtml).join(', ')}</p>` : ''}
+              ${prog?.bestScore !== null && prog?.bestScore !== undefined ? `<p class="text-[10px] text-indigo-600 font-bold">Best Score: ${Number(prog.bestScore).toLocaleString()}</p>` : ''}
+            </div>
+
+            ${ch.type === 'GAME_SCORE_OR_BEAT' && status !== 'APPROVED' ? `
+              <button onclick="openChallengeSubmitModal('${escapeHtml(escapeJsArg(ch.id))}')"
+                class="w-full py-2.5 rounded-2xl ${status === 'PENDING_APPROVAL' ? 'bg-amber-50 text-amber-800 border border-amber-200' : 'vr-gradient text-white shadow-sm'} text-xs font-extrabold">
+                ${status === 'PENDING_APPROVAL' ? 'Update Submitted Score / Note' : 'Submit Score / Completion Claim'}
+              </button>
+            ` : ''}
+          </div>
+        `;
+  }).join('')}
+    </div>
+  `;
+}
+
+function renderCustomerReferralSection(cust) {
+  loadMyPendingReferrals(cust.id);
+  const qualifiedRefs = cust.referralsList || [];
+  const qualifiedIds = new Set(qualifiedRefs.map(r => r.refereeId));
+  const pendingOnly = (state.pendingReferrals || []).filter(p => !qualifiedIds.has(p.refereeId));
+  const refs = [...pendingOnly, ...qualifiedRefs];
+  const { cycleClaimed, cycleCount } = getEffectiveCycleStatus(cust);
+  const inviteUrl = getPortalUrl(`ref=${cust.id}`);
+
+  return `
+    <div class="max-w-md mx-auto space-y-4">
+      <div class="app-card rounded-3xl p-5 space-y-3.5">
+        <div class="flex items-center justify-between">
+          <h2 class="text-base font-black text-slate-900">My Referral Code</h2>
+          <span class="px-2.5 py-1 rounded-full border text-xs font-extrabold ${cycleClaimed ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-indigo-50 text-indigo-700 border-indigo-200'}">
+            ${cycleClaimed ? 'Bonus Claimed (3/3)' : `${cycleCount} / 3 This Card`}
+          </span>
+        </div>
+
+        <div class="vr-cyber text-white rounded-2xl p-4 flex items-center justify-between gap-3">
+          <div>
+            <p class="text-[10px] uppercase tracking-wider font-bold text-cyan-300">Your Unique Code</p>
+            <p class="text-xl font-mono font-black tracking-wider text-amber-300 mt-0.5">${escapeHtml(cust.id)}</p>
+          </div>
+          <button onclick="copyText('${escapeHtml(escapeJsArg(cust.id))}', 'Referral Code')"
+            class="px-3.5 py-2 rounded-xl bg-amber-400 text-slate-950 text-xs font-black flex items-center gap-1.5 flex-shrink-0">
+            ${ICONS.copy}<span>Copy Code</span>
+          </button>
+        </div>
+
+        <p class="text-xs text-slate-600 leading-relaxed">
+          Invite friends with your code or link! When <strong>3 new friends</strong> register and complete their <strong>first paid VR game</strong>, you earn <strong>+1 bonus stamp</strong> toward your free 10th play.
+        </p>
+
+        <div class="grid grid-cols-2 gap-2.5">
+          <button onclick="shareWhatsApp('${escapeHtml(escapeJsArg(cust.id))}')"
+            class="py-3 rounded-2xl bg-emerald-600 text-white text-xs font-extrabold flex items-center justify-center gap-1.5">
+            ${ICONS.share}<span>WhatsApp</span>
+          </button>
+          <button onclick="copyText('${escapeHtml(escapeJsArg(inviteUrl))}', 'Referral Link')"
+            class="py-3 rounded-2xl bg-indigo-50 text-indigo-700 border border-indigo-200 text-xs font-extrabold flex items-center justify-center gap-1.5">
+            ${ICONS.copy}<span>Copy Link</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="app-card rounded-3xl p-5 space-y-3">
+        <div class="flex items-center justify-between">
+          <h3 class="text-sm font-black text-slate-900">Invited Friends (${refs.length})</h3>
+          <span class="text-xs font-bold text-emerald-700">${cust.qualifiedReferrals || 0} Qualified</span>
+        </div>
+        ${refs.length === 0 ? `<p class="text-xs text-slate-500 text-center py-4">No referrals yet. Share your code above.</p>` : `
+          <div class="space-y-2">
+            ${refs.map(r => `
+              <div class="flex items-center justify-between bg-slate-50 border border-slate-200 rounded-2xl p-3">
+                <div>
+                  <p class="text-xs font-extrabold text-slate-900">${escapeHtml(r.refereeName)}</p>
+                  <p class="text-[11px] text-slate-500 font-mono">${escapeHtml(r.refereeId)}</p>
+                </div>
+                <span class="px-2.5 py-1 rounded-full text-[10px] font-extrabold ${r.status === 'QUALIFIED'
+        ? 'bg-emerald-100 text-emerald-700'
+        : r.status === 'CYCLE_CAPPED'
+          ? 'bg-slate-200 text-slate-700'
+          : 'bg-amber-100 text-amber-700'
+      }">
+                  ${r.status === 'CYCLE_CAPPED' ? 'CARD CAP REACHED' : escapeHtml(r.status)}
+                </span>
+              </div>
+            `).join('')}
+          </div>
+        `}
+      </div>
+    </div>
+  `;
+}
+
+function renderCustomerLeaderboardSection(cust) {
+  loadCommunityProfiles();
+  const period = state.leaderboardPeriod || 'WEEKLY';
+  const category = state.leaderboardCategory || 'TOP_GAMERS';
+  const rows = rankLeaderboard(state.communityProfiles, { period, category });
+
+  return `
+    <div class="max-w-md mx-auto space-y-4">
+      <div class="app-card rounded-3xl p-4 space-y-3">
+        <div class="flex items-center justify-between gap-2">
+          <div class="flex items-center gap-2">
+            <span class="w-8 h-8 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center">${ICONS.trophy}</span>
+            <div>
+              <h2 class="text-base font-black text-slate-900">Leaderboard</h2>
+              <p class="text-[11px] text-slate-500">${period === 'WEEKLY' ? `Week ${getWeekKey()}` : `Month ${getMonthKey()}`}</p>
+            </div>
+          </div>
+          <div class="flex items-center gap-1 bg-slate-100 p-1 rounded-xl">
+            <button onclick="state.leaderboardPeriod='WEEKLY'; render();"
+              class="px-2.5 py-1 rounded-lg text-[11px] font-extrabold ${period === 'WEEKLY' ? 'bg-white text-indigo-700 shadow-sm' : 'text-slate-500'}">
+              Weekly
+            </button>
+            <button onclick="state.leaderboardPeriod='MONTHLY'; render();"
+              class="px-2.5 py-1 rounded-lg text-[11px] font-extrabold ${period === 'MONTHLY' ? 'bg-white text-indigo-700 shadow-sm' : 'text-slate-500'}">
+              Monthly
+            </button>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-3 gap-1.5">
+          ${[
+      ['TOP_GAMERS', 'Top Gamers'],
+      ['MOST_ACTIVE', 'Most Active'],
+      ['REFERRAL_CHAMPIONS', 'Referrals']
+    ].map(([cat, lbl]) => `
+            <button onclick="state.leaderboardCategory='${cat}'; render();"
+              class="py-2 px-2 rounded-xl text-[11px] font-extrabold border transition ${category === cat ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-slate-50 text-slate-600 border-slate-200'}">
+              ${lbl}
+            </button>
+          `).join('')}
+        </div>
+
+        ${rows.length === 0 ? `
+          <div class="text-center py-6 space-y-1.5">
+            <p class="text-xs font-bold text-slate-700">No rankings yet for this period</p>
+            <p class="text-[11px] text-slate-500">Play VR games or refer friends to climb the PDVR leaderboard!</p>
+          </div>
+        ` : `
+          <div class="space-y-2">
+            ${rows.map((r, idx) => {
+      const isMe = r.id === cust.id;
+      const rankBadge = idx === 0
+        ? 'bg-amber-400 text-slate-950'
+        : idx === 1
+          ? 'bg-slate-300 text-slate-900'
+          : idx === 2
+            ? 'bg-amber-700 text-white'
+            : 'bg-slate-200 text-slate-700';
+      const metricText = category === 'REFERRAL_CHAMPIONS'
+        ? `${r.periodRefs} Ref (${r.totalRefs} Total)`
+        : category === 'MOST_ACTIVE'
+          ? `${r.periodPlays} Plays • ${r.uniqueGamesCount} Games`
+          : `${r.gamerScore} pts • ${r.challenges} Chal`;
+
+      return `
+                <div class="flex items-center justify-between gap-2 p-3 rounded-2xl border ${isMe ? 'bg-indigo-50 border-indigo-300' : 'bg-slate-50 border-slate-200'}">
+                  <div class="flex items-center gap-2.5 min-w-0">
+                    <span class="w-7 h-7 rounded-full ${rankBadge} text-xs font-black flex items-center justify-center flex-shrink-0">${idx + 1}</span>
+                    <div class="min-w-0">
+                      <p class="text-xs font-black text-slate-900 truncate">
+                        ${escapeHtml(r.name)} ${isMe ? '<span class="text-indigo-600">(You)</span>' : ''}
+                      </p>
+                      <p class="text-[10px] font-mono text-slate-500">${escapeHtml(r.id)} • ${r.badgesCount} Badge(s)</p>
+                    </div>
+                  </div>
+                  <span class="px-2.5 py-1 rounded-xl bg-white border border-slate-200 text-[11px] font-extrabold text-indigo-700 flex-shrink-0">
+                    ${escapeHtml(metricText)}
+                  </span>
+                </div>
+              `;
+    }).join('')}
+          </div>
+        `}
+        <button onclick="loadCommunityProfiles(true)" class="w-full py-2 rounded-xl bg-slate-100 text-slate-600 text-[11px] font-bold">
+          Refresh Rankings
+        </button>
+      </div>
+    </div>
+  `;
+}
+
+function renderCustomerAchievementsSection(cust) {
+  const list = getBadgeProgressList(cust);
+  const unlockedCount = list.filter(b => b.unlocked).length;
+  const iconMap = {
+    bolt: ICONS.bolt,
+    compass: ICONS.compass,
+    trophy: ICONS.trophy,
+    users: ICONS.users,
+    gift: ICONS.gift,
+    medal: ICONS.medal
+  };
+
+  return `
+    <div class="max-w-md mx-auto space-y-4">
+      <div class="app-card rounded-3xl p-5 space-y-3.5">
+        <div class="flex items-center justify-between">
+          <div>
+            <h2 class="text-base font-black text-slate-900">My Achievements</h2>
+            <p class="text-xs text-slate-500">Unlock badges as you play, explore &amp; invite friends</p>
+          </div>
+          <span class="px-3 py-1 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 text-xs font-black">
+            ${unlockedCount}/${list.length}
+          </span>
+        </div>
+
+        <div class="grid grid-cols-2 gap-2.5">
+          ${list.map(b => `
+            <div class="rounded-2xl p-3.5 border ${b.unlocked ? 'bg-gradient-to-br from-indigo-50 to-amber-50/70 border-indigo-300 shadow-sm' : 'bg-slate-50 border-slate-200 opacity-75'} space-y-2">
+              <div class="flex items-center justify-between">
+                <span class="w-9 h-9 rounded-xl flex items-center justify-center ${b.unlocked ? 'vr-gradient text-white shadow-sm' : 'bg-slate-200 text-slate-500'}">
+                  ${iconMap[b.icon] || ICONS.medal}
+                </span>
+                <span class="px-2 py-0.5 rounded-full text-[9px] font-black uppercase ${b.unlocked ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-600'}">
+                  ${b.unlocked ? b.tier : 'LOCKED'}
+                </span>
+              </div>
+              <div>
+                <p class="text-xs font-black text-slate-900">${escapeHtml(b.name)}</p>
+                <p class="text-[10px] text-slate-600 mt-0.5 leading-snug">${escapeHtml(b.description)}</p>
+              </div>
+              <p class="text-[10px] font-extrabold ${b.unlocked ? 'text-emerald-700' : 'text-indigo-600'}">
+                ${b.unlocked ? 'Unlocked' : escapeHtml(b.progressLabel)}
+              </p>
+            </div>
+          `).join('')}
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function renderCustomerHistorySection(cust) {
+  const hist = cust.recentHistory || [];
+  const uniqueGames = collectCustomerUniqueGames(cust);
+
+  return `
+    <div class="max-w-md mx-auto app-card rounded-3xl p-5 space-y-4">
+      <div class="flex items-center justify-between">
+        <h2 class="text-base font-black text-slate-900">My Game History</h2>
+        <span class="text-xs font-bold text-indigo-600">${uniqueGames.length} VR Titles</span>
+      </div>
+      <div class="grid grid-cols-3 gap-2 text-center">
+        <div class="bg-slate-50 p-2.5 rounded-2xl border border-slate-200">
+          <p class="text-[10px] font-bold text-slate-500 uppercase">Paid Plays</p>
+          <p class="text-lg font-black text-slate-900 mt-0.5">${cust.paidPlays || 0}</p>
+        </div>
+        <div class="bg-amber-50 p-2.5 rounded-2xl border border-amber-200">
+          <p class="text-[10px] font-bold text-amber-700 uppercase">Free Used</p>
+          <p class="text-lg font-black text-amber-700 mt-0.5">${cust.freeRedeemed || 0}</p>
+        </div>
+        <div class="bg-indigo-50 p-2.5 rounded-2xl border border-indigo-200">
+          <p class="text-[10px] font-bold text-indigo-700 uppercase">Challenges</p>
+          <p class="text-lg font-black text-indigo-700 mt-0.5">${cust.challengesCompleted || 0}</p>
+        </div>
+      </div>
+      ${hist.length === 0 ? `<p class="text-xs text-slate-500 text-center py-6">No plays recorded yet.</p>` : `
+        <div class="space-y-2">
+          ${hist.map(h => `
+            <div class="flex items-center justify-between gap-2 bg-slate-50 border border-slate-200 rounded-2xl p-3">
+              <div class="min-w-0">
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <p class="text-xs font-extrabold text-slate-900">${escapeHtml(h.gameName || h.type.replace(/_/g, ' '))}</p>
+                  ${h.beatGame ? `<span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[9px] font-black">BEAT</span>` : ''}
+                </div>
+                <p class="text-[11px] text-slate-500">
+                  ${escapeHtml(formatShortTime(h.time))}${h.note ? ' • ' + escapeHtml(h.note) : ''}
+                </p>
+              </div>
+              <span class="text-xs font-extrabold text-indigo-600 flex-shrink-0">${escapeHtml(h.delta)}</span>
+            </div>
+          `).join('')}
+        </div>
+      `}
+    </div>
+  `;
+}
+
+function renderCustomerRewardsSection(cust) {
+  const banked = cust.bankedFreePlays || 0;
+  const specialRewards = cust.specialRewards || [];
+  const availableRewards = specialRewards.filter(r => r.status === 'AVAILABLE');
+  const redeemedRewards = specialRewards.filter(r => r.status === 'REDEEMED');
+
+  return `
+    <div class="max-w-md mx-auto space-y-4">
+      <div class="app-card rounded-3xl p-5 space-y-3.5">
+        <div class="flex items-center justify-between">
+          <h2 class="text-base font-black text-slate-900">My Rewards</h2>
+          <button onclick="openLargeQRModal('${escapeHtml(escapeJsArg(cust.id))}', '${escapeHtml(escapeJsArg(cust.name))}')"
+            class="px-3 py-1.5 rounded-xl bg-indigo-50 text-indigo-700 border border-indigo-200 text-xs font-extrabold flex items-center gap-1">
+            ${ICONS.qr}<span>Show Pass QR</span>
+          </button>
+        </div>
+
+        <div class="rounded-2xl p-4 border ${banked > 0 ? 'bg-amber-50 border-amber-300' : 'bg-slate-50 border-slate-200'} flex items-center justify-between gap-3">
+          <div class="flex items-center gap-3">
+            <span class="w-10 h-10 rounded-xl ${banked > 0 ? 'bg-amber-400 text-slate-950' : 'bg-slate-200 text-slate-500'} flex items-center justify-center flex-shrink-0">
+              ${ICONS.gift}
+            </span>
+            <div>
+              <p class="text-sm font-black text-slate-900">${banked} Free VR Play${banked === 1 ? '' : 's'}</p>
+              <p class="text-[11px] text-slate-600">${banked > 0 ? 'Show your QR code at the VR counter to redeem' : `${9 - (cust.stamps || 0)} more stamp(s) to unlock next Free Play`}</p>
+            </div>
+          </div>
+          <span class="px-2.5 py-1 rounded-full text-[10px] font-black ${banked > 0 ? 'bg-amber-400 text-slate-950' : 'bg-slate-200 text-slate-600'}">
+            ${banked > 0 ? 'READY' : `${cust.stamps || 0}/9`}
+          </span>
+        </div>
+
+        <div class="grid grid-cols-2 gap-2.5 text-center">
+          <div class="bg-slate-50 p-3 rounded-2xl border border-slate-200">
+            <p class="text-[10px] font-bold text-slate-500 uppercase">Free Plays Used</p>
+            <p class="text-lg font-black text-slate-900 mt-0.5">${cust.freeRedeemed || 0}</p>
+          </div>
+          <div class="bg-emerald-50 p-3 rounded-2xl border border-emerald-200">
+            <p class="text-[10px] font-bold text-emerald-700 uppercase">Special Rewards</p>
+            <p class="text-lg font-black text-emerald-700 mt-0.5">${availableRewards.length} Ready</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="app-card rounded-3xl p-5 space-y-3">
+        <h3 class="text-sm font-black text-slate-900">Challenge Special Rewards</h3>
+        ${specialRewards.length === 0 ? `
+          <p class="text-xs text-slate-500 text-center py-4">Complete Weekly VR Challenges to unlock special rewards here.</p>
+        ` : `
+          <div class="space-y-2">
+            ${[...availableRewards, ...redeemedRewards].map(r => `
+              <div class="flex items-center justify-between gap-2 p-3 rounded-2xl border ${r.status === 'AVAILABLE' ? 'bg-emerald-50/80 border-emerald-200' : 'bg-slate-50 border-slate-200 opacity-70'}">
+                <div>
+                  <p class="text-xs font-black text-slate-900">${escapeHtml(r.title)}</p>
+                  <p class="text-[10px] text-slate-500">Issued ${escapeHtml(formatShortTime(r.issuedAt))}${r.redeemedAt ? ' • Redeemed ' + escapeHtml(formatShortTime(r.redeemedAt)) : ''}</p>
+                </div>
+                <span class="px-2.5 py-1 rounded-full text-[10px] font-black ${r.status === 'AVAILABLE' ? 'bg-emerald-600 text-white' : 'bg-slate-200 text-slate-700'}">
+                  ${escapeHtml(r.status)}
+                </span>
+              </div>
+            `).join('')}
+          </div>
+        `}
       </div>
     </div>
   `;
@@ -2864,25 +4903,32 @@ function renderRegistrationForm(isSelfRegister) {
 
 function renderCustomerPortal(root, nav, badge, subtitle) {
   if (badge) {
-    badge.textContent = 'Member Pass';
+    badge.textContent = 'VR Community';
     badge.className = 'px-2.5 py-1 rounded-full text-[11px] font-extrabold bg-indigo-50 text-indigo-700 border border-indigo-200';
   }
-  if (subtitle) subtitle.textContent = 'Digital Loyalty Card & Referrals';
+  if (subtitle) subtitle.textContent = 'Digital Loyalty Card & VR Community';
 
   const cust = state.activeCustomer;
+  const activeNavKey = (['COMMUNITY', 'LEADERBOARD', 'REFERRALS', 'ACHIEVEMENTS'].includes(state.customerTab))
+    ? 'COMMUNITY'
+    : (['REWARDS', 'HISTORY'].includes(state.customerTab))
+      ? 'REWARDS'
+      : state.customerTab;
+
   nav.classList.remove('hidden');
   nav.innerHTML = `
-    <div class="max-w-md mx-auto grid grid-cols-4 gap-1 px-2 pt-1.5">
+    <div class="max-w-md mx-auto grid grid-cols-5 gap-0.5 px-1.5 pt-1.5">
       ${[
       ['CARD', 'My Card', ICONS.card],
-      ['HISTORY', 'History', ICONS.history],
-      ['REFERRALS', 'Referrals', ICONS.users],
+      ['CHALLENGES', 'Challenges', ICONS.target],
+      ['COMMUNITY', 'Community', ICONS.trophy],
+      ['REWARDS', 'Rewards', ICONS.gift],
       ['REGISTER', 'New Pass', ICONS.userPlus]
     ].map(([tab, label, icon]) => `
         <button onclick="state.customerTab='${tab}'; render();"
-          class="flex flex-col items-center py-1.5 rounded-xl text-[11px] font-bold transition ${state.customerTab === tab ? 'text-indigo-600 bg-indigo-50' : 'text-slate-500'
+          class="flex flex-col items-center py-1.5 rounded-xl text-[10px] font-bold transition ${activeNavKey === tab ? 'text-indigo-600 bg-indigo-50' : 'text-slate-500'
       }">
-          ${icon}<span class="mt-0.5">${label}</span>
+          ${icon}<span class="mt-0.5 truncate max-w-full">${label}</span>
         </button>
       `).join('')}
     </div>
@@ -2940,98 +4986,54 @@ function renderCustomerPortal(root, nav, badge, subtitle) {
 
   if (state.customerTab === 'CARD') {
     root.innerHTML = renderLoyaltyCard(cust);
-  } else if (state.customerTab === 'HISTORY') {
-    const hist = cust.recentHistory || [];
-    root.innerHTML = `
-      <div class="max-w-md mx-auto app-card rounded-3xl p-5 space-y-4">
-        <div class="flex items-center justify-between">
-          <h2 class="text-base font-black text-slate-900">Gaming & Stamp History</h2>
-          <span class="text-xs font-bold text-indigo-600">${cust.paidPlays || 0} Paid Plays</span>
-        </div>
-        <div class="grid grid-cols-2 gap-2.5 text-center">
-          <div class="bg-slate-50 p-3 rounded-2xl border border-slate-200">
-            <p class="text-[10px] font-bold text-slate-500 uppercase">Paid Plays</p>
-            <p class="text-xl font-black text-slate-900 mt-0.5">${cust.paidPlays || 0}</p>
-          </div>
-          <div class="bg-amber-50 p-3 rounded-2xl border border-amber-200">
-            <p class="text-[10px] font-bold text-amber-700 uppercase">Free Redeemed</p>
-            <p class="text-xl font-black text-amber-700 mt-0.5">${cust.freeRedeemed || 0}</p>
-          </div>
-        </div>
-        ${hist.length === 0 ? `<p class="text-xs text-slate-500 text-center py-6">No plays recorded yet.</p>` : `
-          <div class="space-y-2">
-            ${hist.map(h => `
-              <div class="flex items-center justify-between bg-slate-50 border border-slate-200 rounded-2xl p-3">
-                <div>
-                  <p class="text-xs font-extrabold text-slate-900">${escapeHtml(h.type.replace('_', ' '))}</p>
-                  <p class="text-[11px] text-slate-500">${escapeHtml(formatShortTime(h.time))}${h.note ? ' • ' + escapeHtml(h.note) : ''}</p>
-                </div>
-                <span class="text-xs font-extrabold text-indigo-600">${escapeHtml(h.delta)}</span>
-              </div>
-            `).join('')}
-          </div>
-        `}
+  } else if (state.customerTab === 'CHALLENGES') {
+    root.innerHTML = renderCustomerChallengesSection(cust);
+  } else if (state.customerTab === 'COMMUNITY' || state.customerTab === 'LEADERBOARD' || state.customerTab === 'REFERRALS' || state.customerTab === 'ACHIEVEMENTS') {
+    const sub = state.customerTab === 'LEADERBOARD'
+      ? 'LEADERBOARD'
+      : state.customerTab === 'REFERRALS'
+        ? 'REFERRALS'
+        : state.customerTab === 'ACHIEVEMENTS'
+          ? 'ACHIEVEMENTS'
+          : (state.communitySubTab || 'LEADERBOARD');
+    state.communitySubTab = sub;
+    const subPills = `
+      <div class="max-w-md mx-auto grid grid-cols-3 gap-1.5 mb-4 bg-white p-1.5 rounded-2xl border border-slate-200 shadow-sm">
+        ${[
+      ['LEADERBOARD', 'Leaderboard'],
+      ['REFERRALS', 'Referral Code'],
+      ['ACHIEVEMENTS', 'Achievements']
+    ].map(([k, lbl]) => `
+          <button onclick="openCustomerSection('COMMUNITY', '${k}')"
+            class="py-2 px-2 rounded-xl text-[11px] font-extrabold transition ${sub === k ? 'vr-gradient text-white shadow-sm' : 'text-slate-600 hover:bg-slate-50'}">
+            ${lbl}
+          </button>
+        `).join('')}
       </div>
     `;
-  } else if (state.customerTab === 'REFERRALS') {
-    loadMyPendingReferrals(cust.id);
-    const qualifiedRefs = cust.referralsList || [];
-    const qualifiedIds = new Set(qualifiedRefs.map(r => r.refereeId));
-    const pendingOnly = (state.pendingReferrals || []).filter(p => !qualifiedIds.has(p.refereeId));
-    const refs = [...pendingOnly, ...qualifiedRefs];
-    const { cycleClaimed, cycleCount } = getEffectiveCycleStatus(cust);
-    const inviteUrl = getPortalUrl(`ref=${cust.id}`);
-
-    root.innerHTML = `
-      <div class="max-w-md mx-auto space-y-4">
-        <div class="app-card rounded-3xl p-5 space-y-3">
-          <div class="flex items-center justify-between">
-            <h2 class="text-base font-black text-slate-900">3-Friend Referral Bonus</h2>
-            <span class="px-2.5 py-1 rounded-full border text-xs font-extrabold ${cycleClaimed ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-indigo-50 text-indigo-700 border-indigo-200'
-      }">
-              ${cycleClaimed ? 'Bonus Claimed (3/3)' : `${cycleCount} / 3 This Card`}
-            </span>
-          </div>
-          <p class="text-xs text-slate-600 leading-relaxed">
-            Share your link or Member ID (<strong>${escapeHtml(cust.id)}</strong>). When <strong>3 friends</strong> register and each complete their <strong>first paid VR play</strong>, you get <strong>+1 extra free stamp</strong> (1 bonus per card). Complete your current card to refer 3 more friends!
-          </p>
-          <div class="grid grid-cols-2 gap-2.5 pt-1">
-            <button onclick="shareWhatsApp('${escapeHtml(escapeJsArg(cust.id))}')"
-              class="py-3 rounded-2xl bg-emerald-600 text-white text-xs font-extrabold flex items-center justify-center gap-1.5">
-              ${ICONS.share}<span>WhatsApp</span>
-            </button>
-            <button onclick="copyText('${escapeHtml(escapeJsArg(inviteUrl))}', 'Referral Link')"
-              class="py-3 rounded-2xl bg-indigo-50 text-indigo-700 border border-indigo-200 text-xs font-extrabold flex items-center justify-center gap-1.5">
-              ${ICONS.copy}<span>Copy Link</span>
-            </button>
-          </div>
-        </div>
-
-        <div class="app-card rounded-3xl p-5 space-y-3">
-          <h3 class="text-sm font-black text-slate-900">Referral History (${refs.length})</h3>
-          ${refs.length === 0 ? `<p class="text-xs text-slate-500 text-center py-4">No referrals yet. Share your link above.</p>` : `
-            <div class="space-y-2">
-              ${refs.map(r => `
-                <div class="flex items-center justify-between bg-slate-50 border border-slate-200 rounded-2xl p-3">
-                  <div>
-                    <p class="text-xs font-extrabold text-slate-900">${escapeHtml(r.refereeName)}</p>
-                    <p class="text-[11px] text-slate-500 font-mono">${escapeHtml(r.refereeId)}</p>
-                  </div>
-                  <span class="px-2.5 py-1 rounded-full text-[10px] font-extrabold ${r.status === 'QUALIFIED'
-          ? 'bg-emerald-100 text-emerald-700'
-          : r.status === 'CYCLE_CAPPED'
-            ? 'bg-slate-200 text-slate-700'
-            : 'bg-amber-100 text-amber-700'
-        }">
-                    ${r.status === 'CYCLE_CAPPED' ? 'CARD CAP REACHED' : escapeHtml(r.status)}
-                  </span>
-                </div>
-              `).join('')}
-            </div>
-          `}
-        </div>
+    const bodyHtml = sub === 'REFERRALS'
+      ? renderCustomerReferralSection(cust)
+      : sub === 'ACHIEVEMENTS'
+        ? renderCustomerAchievementsSection(cust)
+        : renderCustomerLeaderboardSection(cust);
+    root.innerHTML = subPills + bodyHtml;
+  } else if (state.customerTab === 'REWARDS' || state.customerTab === 'HISTORY') {
+    const sub = state.customerTab === 'HISTORY' ? 'HISTORY' : (state.rewardsSubTab || 'REWARDS');
+    state.rewardsSubTab = sub;
+    const subPills = `
+      <div class="max-w-md mx-auto grid grid-cols-2 gap-1.5 mb-4 bg-white p-1.5 rounded-2xl border border-slate-200 shadow-sm">
+        ${[
+      ['REWARDS', 'My Rewards'],
+      ['HISTORY', 'My Game History']
+    ].map(([k, lbl]) => `
+          <button onclick="openCustomerSection('REWARDS', '${k}')"
+            class="py-2 px-2 rounded-xl text-xs font-extrabold transition ${sub === k ? 'vr-gradient text-white shadow-sm' : 'text-slate-600 hover:bg-slate-50'}">
+            ${lbl}
+          </button>
+        `).join('')}
       </div>
     `;
+    root.innerHTML = subPills + (sub === 'HISTORY' ? renderCustomerHistorySection(cust) : renderCustomerRewardsSection(cust));
   }
 }
 
@@ -3048,7 +5050,7 @@ function renderStaffPortal(root, nav, badge, subtitle) {
     return;
   }
 
-  if (subtitle) subtitle.textContent = `${state.staffProfile.displayName} (${state.staffProfile.staffId}) • v10`;
+  if (subtitle) subtitle.textContent = `${state.staffProfile.displayName} (${state.staffProfile.staffId}) • v11`;
   nav.classList.remove('hidden');
   nav.innerHTML = `
     <div class="max-w-md mx-auto grid grid-cols-4 gap-1 px-2 pt-1.5">
@@ -3111,8 +5113,11 @@ function renderStaffPortal(root, nav, badge, subtitle) {
   }
 
   // Staff SCAN Tab
+  if (!state.vrGamesLoaded) loadVrGames();
   const c = state.scannedCustomer;
   const isVerified = Boolean(state.verifiedToken);
+  const vrGames = getActiveVrGamesList();
+  const availRewards = (c?.specialRewards || []).filter(r => r.status === 'AVAILABLE');
 
   root.innerHTML = `
     <div class="max-w-lg mx-auto space-y-4">
@@ -3156,6 +5161,7 @@ function renderStaffPortal(root, nav, badge, subtitle) {
               <p class="text-xs font-extrabold ${(c.bankedFreePlays || 0) > 0 ? 'text-amber-600' : 'text-indigo-600'}">
                 Stamps: ${c.stamps || 0}/9 ${(c.bankedFreePlays || 0) > 0 ? `• ${c.bankedFreePlays} Free Play(s) Ready` : ''}
               </p>
+              ${availRewards.length > 0 ? `<p class="text-[11px] font-black text-emerald-700">${availRewards.length} Special Challenge Reward(s) Ready</p>` : ''}
             </div>
           </div>
 
@@ -3175,8 +5181,34 @@ function renderStaffPortal(root, nav, badge, subtitle) {
             </div>
           </div>
 
-          <div class="${isVerified ? '' : 'opacity-40 pointer-events-none'} transition space-y-2">
-            <p class="text-xs font-extrabold text-slate-500 uppercase">3. Record Session</p>
+          <div class="${isVerified ? '' : 'opacity-40 pointer-events-none'} transition space-y-3">
+            <p class="text-xs font-extrabold text-slate-500 uppercase">3. Record Session &amp; Game (Optional for Challenges)</p>
+            <div class="bg-slate-50 border border-slate-200 rounded-2xl p-3 space-y-2.5">
+              <div>
+                <label class="text-[11px] font-bold text-slate-600 block mb-1">VR Game Played</label>
+                <select onchange="state.staffSelectedGame=this.value" class="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-sm font-semibold">
+                  <option value="">General VR Session (or pick game)</option>
+                  ${vrGames.map(g => `<option value="${escapeHtml(g.name)}" ${state.staffSelectedGame === g.name ? 'selected' : ''}>${escapeHtml(g.name)} (${escapeHtml(g.category || 'VR')})</option>`).join('')}
+                </select>
+              </div>
+              <div class="flex flex-wrap gap-1.5">
+                ${vrGames.slice(0, 4).map(g => `
+                  <button type="button" onclick="state.staffSelectedGame='${escapeHtml(escapeJsArg(g.name))}'; render();"
+                    class="px-2.5 py-1 rounded-lg text-[11px] font-bold border ${state.staffSelectedGame === g.name ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-slate-700 border-slate-200'}">
+                    ${escapeHtml(g.name)}
+                  </button>
+                `).join('')}
+              </div>
+              <div class="grid grid-cols-2 gap-2 items-center">
+                <input type="number" min="0" value="${escapeHtml(state.staffScoreInput)}" oninput="state.staffScoreInput=this.value"
+                  placeholder="Score (optional)" class="bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs font-bold" />
+                <label class="flex items-center gap-2 bg-white border border-slate-200 rounded-xl px-3 py-2 cursor-pointer">
+                  <input type="checkbox" ${state.staffBeatGame ? 'checked' : ''} onchange="state.staffBeatGame=this.checked" class="w-4 h-4 accent-indigo-600" />
+                  <span class="text-[11px] font-bold text-slate-800">Beat Stage / Boss</span>
+                </label>
+              </div>
+            </div>
+
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <button onclick="addPaidStamp()" ${state.busy ? 'disabled' : ''}
                 class="py-3.5 rounded-2xl vr-gradient text-white font-black text-sm shadow-md flex items-center justify-center gap-1.5">
@@ -3188,6 +5220,21 @@ function renderStaffPortal(root, nav, badge, subtitle) {
                 ${ICONS.gift}<span>Redeem Free Play</span>
               </button>
             </div>
+
+            ${availRewards.length > 0 ? `
+              <div class="bg-emerald-50 border border-emerald-200 rounded-2xl p-3 space-y-2">
+                <p class="text-[11px] font-black uppercase text-emerald-800">Available Challenge Rewards</p>
+                ${availRewards.map(r => `
+                  <div class="flex items-center justify-between gap-2 bg-white border border-emerald-200 rounded-xl p-2.5">
+                    <span class="text-xs font-extrabold text-slate-900 truncate">${escapeHtml(r.title)}</span>
+                    <button onclick="redeemSpecialReward('${escapeHtml(escapeJsArg(r.id))}')" ${state.busy ? 'disabled' : ''}
+                      class="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-[11px] font-black flex-shrink-0">
+                      Redeem
+                    </button>
+                  </div>
+                `).join('')}
+              </div>
+            ` : ''}
           </div>
         </div>
       ` : `
@@ -3219,22 +5266,23 @@ function renderAdminPortal(root, nav, badge, subtitle) {
     return;
   }
 
-  if (subtitle) subtitle.textContent = `${state.staffProfile.displayName} • Management • v10`;
+  if (subtitle) subtitle.textContent = `${state.staffProfile.displayName} • Management • v11`;
   nav.classList.remove('hidden');
   nav.innerHTML = `
-    <div class="max-w-2xl mx-auto grid grid-cols-6 gap-0.5 px-1.5 pt-1.5">
+    <div class="max-w-2xl mx-auto grid grid-cols-7 gap-0.5 px-1 pt-1.5">
       ${[
       ['OVERVIEW', 'Reports', ICONS.chart],
       ['MEMBERS', 'Members', ICONS.users],
+      ['CHALLENGES', 'Quests', ICONS.target],
       ['STAFF', 'Staff', ICONS.shield],
       ['ACTIVITY', 'Activity', ICONS.history],
       ['USAGE', 'Usage', ICONS.gauge],
       ['SETTINGS', 'Setup', ICONS.settings]
     ].map(([tab, label, icon]) => `
         <button onclick="switchAdminTab('${tab}')"
-          class="flex flex-col items-center py-1.5 rounded-xl text-[10px] font-bold transition ${state.adminTab === tab ? 'text-indigo-600 bg-indigo-50' : 'text-slate-500'
+          class="flex flex-col items-center py-1.5 rounded-xl text-[9px] sm:text-[10px] font-bold transition ${state.adminTab === tab ? 'text-indigo-600 bg-indigo-50' : 'text-slate-500'
       }">
-          ${icon}<span class="mt-0.5">${label}</span>
+          ${icon}<span class="mt-0.5 truncate max-w-full">${label}</span>
         </button>
       `).join('')}
     </div>
@@ -3364,6 +5412,170 @@ function renderAdminPortal(root, nav, badge, subtitle) {
               Load More Members
             </button>
           ` : ''}
+        </div>
+      </div>
+    `;
+    return;
+  }
+
+  if (state.adminTab === 'CHALLENGES') {
+    if (!state.challengesLoaded) loadChallenges();
+    if (!state.vrGamesLoaded) loadVrGames();
+    if (!state.adminChallengeProgressLoaded) loadAdminChallengeProgress();
+
+    const filter = state.adminChallengeFilter || 'PENDING_APPROVAL';
+    const allProg = state.adminChallengeProgressList || [];
+    const pendingCount = allProg.filter(p => p.status === 'PENDING_APPROVAL').length;
+    const filteredProg = filter === 'ALL' ? allProg : allProg.filter(p => p.status === filter);
+    const vrGames = state.vrGames || DEFAULT_VR_GAMES;
+
+    root.innerHTML = `
+      <div class="space-y-4">
+        <div class="vr-cyber text-white rounded-3xl p-5 flex flex-wrap items-center justify-between gap-3 shadow-md">
+          <div>
+            <h2 class="text-base font-black">Admin Challenge Management</h2>
+            <p class="text-xs text-slate-300 mt-0.5">Create weekly challenges, track player progress &amp; approve rewards.</p>
+          </div>
+          <div class="flex flex-wrap gap-2">
+            <button onclick="openChallengeModal()" class="px-3.5 py-2 rounded-xl bg-amber-400 text-slate-950 text-xs font-black">
+              + New Challenge
+            </button>
+            <button onclick="seedStarterChallenges()" ${state.busy ? 'disabled' : ''} class="px-3 py-2 rounded-xl bg-white/10 text-cyan-300 text-xs font-extrabold">
+              Add 3 Weekly Starters
+            </button>
+          </div>
+        </div>
+
+        <!-- Customer Challenge Progress & Approval Queue -->
+        <div class="app-card rounded-3xl p-5 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-2">
+              <h3 class="text-sm font-black text-slate-900">Player Progress &amp; Approvals</h3>
+              ${pendingCount > 0 ? `<span class="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-black">${pendingCount} Pending</span>` : ''}
+            </div>
+            <button onclick="loadAdminChallengeProgress(true)" class="text-xs font-bold text-indigo-600">Refresh</button>
+          </div>
+
+          <div class="grid grid-cols-4 gap-1.5">
+            ${[
+      ['PENDING_APPROVAL', 'Pending'],
+      ['IN_PROGRESS', 'Active'],
+      ['APPROVED', 'Approved'],
+      ['ALL', 'All']
+    ].map(([k, lbl]) => `
+              <button onclick="state.adminChallengeFilter='${k}'; render();"
+                class="py-2 rounded-xl text-[11px] font-extrabold border ${filter === k ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-slate-50 text-slate-600 border-slate-200'}">
+                ${lbl}
+              </button>
+            `).join('')}
+          </div>
+
+          ${filteredProg.length === 0 ? `<p class="text-xs text-slate-500 text-center py-5">No player challenge records in this filter.</p>` : `
+            <div class="space-y-2.5">
+              ${filteredProg.map(p => `
+                <div class="rounded-2xl bg-slate-50 border border-slate-200 p-3.5 space-y-2">
+                  <div class="flex items-start justify-between gap-2">
+                    <div class="min-w-0">
+                      <p class="text-xs font-black text-slate-900 truncate">
+                        ${escapeHtml(p.memberName)} <span class="font-mono text-indigo-600">(${escapeHtml(p.memberId)})</span>
+                      </p>
+                      <p class="text-xs font-bold text-slate-700 mt-0.5">${escapeHtml(p.challengeTitle)}</p>
+                    </div>
+                    <span class="px-2 py-0.5 rounded-full text-[10px] font-black flex-shrink-0 ${p.status === 'APPROVED'
+        ? 'bg-emerald-100 text-emerald-800'
+        : p.status === 'PENDING_APPROVAL'
+          ? 'bg-amber-100 text-amber-800'
+          : p.status === 'REJECTED'
+            ? 'bg-rose-100 text-rose-700'
+            : 'bg-indigo-100 text-indigo-700'
+      }">
+                      ${escapeHtml(p.status.replace('_', ' '))}
+                    </span>
+                  </div>
+                  <div class="text-[11px] text-slate-600 space-y-0.5">
+                    <p>Progress: <strong>${p.progressCount}/${p.targetCount}</strong> • Reward: <strong>${escapeHtml(p.rewardLabel)}</strong></p>
+                    ${p.uniqueGames?.length ? `<p>Games: ${p.uniqueGames.map(escapeHtml).join(', ')}</p>` : ''}
+                    ${p.submittedScore !== null && p.submittedScore !== undefined ? `<p>Submitted Score: <strong>${Number(p.submittedScore).toLocaleString()}</strong></p>` : ''}
+                    ${p.bestScore !== null && p.bestScore !== undefined ? `<p>Booth Best Score: <strong>${Number(p.bestScore).toLocaleString()}</strong></p>` : ''}
+                    ${p.proofNote ? `<p class="italic text-slate-500">Note: ${escapeHtml(p.proofNote)}</p>` : ''}
+                  </div>
+                  ${!p.rewardGranted && (p.status === 'PENDING_APPROVAL' || p.status === 'IN_PROGRESS' || p.status === 'REJECTED') ? `
+                    <div class="grid grid-cols-2 gap-2 pt-1">
+                      <button onclick="reviewChallengeClaim('${escapeHtml(escapeJsArg(p.id))}', 'APPROVE')" ${state.busy ? 'disabled' : ''}
+                        class="py-2 rounded-xl bg-emerald-600 text-white text-xs font-extrabold">
+                        Approve &amp; Reward
+                      </button>
+                      <button onclick="reviewChallengeClaim('${escapeHtml(escapeJsArg(p.id))}', 'REJECT')" ${state.busy ? 'disabled' : ''}
+                        class="py-2 rounded-xl bg-white border border-rose-200 text-rose-600 text-xs font-extrabold">
+                        Reject
+                      </button>
+                    </div>
+                  ` : ''}
+                </div>
+              `).join('')}
+            </div>
+          `}
+        </div>
+
+        <!-- Configured Weekly Challenges -->
+        <div class="app-card rounded-3xl p-5 space-y-3">
+          <div class="flex items-center justify-between">
+            <h3 class="text-sm font-black text-slate-900">Weekly Challenges (${state.challenges.length})</h3>
+            <button onclick="loadChallenges(true)" class="text-xs font-bold text-indigo-600">Refresh</button>
+          </div>
+          ${state.challenges.length === 0 ? `<p class="text-xs text-slate-500 text-center py-4">No challenges yet. Click "+ New Challenge" or "Add 3 Weekly Starters" above.</p>` : `
+            <div class="space-y-2.5">
+              ${state.challenges.map(ch => `
+                <div class="rounded-2xl bg-slate-50 border border-slate-200 p-3.5 space-y-2">
+                  <div class="flex items-start justify-between gap-2">
+                    <div class="min-w-0">
+                      <div class="flex flex-wrap items-center gap-1.5">
+                        <span class="px-2 py-0.5 rounded-full text-[9px] font-black uppercase ${ch.active ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-600'}">
+                          ${ch.active ? 'ACTIVE' : 'PAUSED'}
+                        </span>
+                        <span class="text-[10px] font-bold text-slate-500">${escapeHtml(ch.startDate)} to ${escapeHtml(ch.endDate)}</span>
+                      </div>
+                      <p class="text-xs font-black text-slate-900 mt-1">${escapeHtml(ch.title)}</p>
+                      <p class="text-[11px] text-slate-500">${escapeHtml(CHALLENGE_TYPE_META[ch.type]?.label || ch.type)} • Reward: ${escapeHtml(ch.rewardLabel)}</p>
+                    </div>
+                    <div class="flex items-center gap-1 flex-shrink-0">
+                      <button onclick="openChallengeModal('${escapeHtml(escapeJsArg(ch.id))}')" class="p-2 rounded-xl bg-white border border-slate-200 text-slate-700" title="Edit">${ICONS.edit}</button>
+                      <button onclick="toggleChallengeActive('${escapeHtml(escapeJsArg(ch.id))}', ${Boolean(ch.active)})"
+                        class="px-2.5 py-1.5 rounded-xl text-[10px] font-extrabold border ${ch.active ? 'bg-amber-50 border-amber-200 text-amber-800' : 'bg-emerald-50 border-emerald-200 text-emerald-700'}">
+                        ${ch.active ? 'Pause' : 'Activate'}
+                      </button>
+                      <button onclick="deleteChallenge('${escapeHtml(escapeJsArg(ch.id))}', '${escapeHtml(escapeJsArg(ch.title))}')" class="p-2 rounded-xl bg-white border border-rose-200 text-rose-600" title="Delete">${ICONS.trash}</button>
+                    </div>
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          `}
+        </div>
+
+        <!-- VR Games Catalog + Leaderboard Backfill Sync -->
+        <div class="app-card rounded-3xl p-5 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h3 class="text-sm font-black text-slate-900">VR Games &amp; Leaderboard Sync</h3>
+            <div class="flex flex-wrap gap-2">
+              <button onclick="seedDefaultVrGames()" class="text-xs font-extrabold text-indigo-600">Seed Default Games</button>
+              <span class="text-slate-300">•</span>
+              <button onclick="syncAllCustomersToCommunity()" ${state.busy ? 'disabled' : ''} class="text-xs font-extrabold text-emerald-700">Sync Members to Leaderboard</button>
+            </div>
+          </div>
+          <form onsubmit="addVrGame(event)" class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <input id="new-vr-game-name" type="text" required placeholder="VR Game Title" class="bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs font-bold" />
+            <input id="new-vr-game-cat" type="text" placeholder="Category (e.g. Action)" class="bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs" />
+            <button type="submit" class="py-2 rounded-xl bg-slate-900 text-white text-xs font-extrabold">+ Add VR Game</button>
+          </form>
+          <div class="flex flex-wrap gap-1.5">
+            ${vrGames.map(g => `
+              <button onclick="toggleVrGameActive('${escapeHtml(escapeJsArg(g.id))}', ${g.active !== false})"
+                class="px-2.5 py-1 rounded-xl text-[11px] font-bold border ${g.active !== false ? 'bg-indigo-50 text-indigo-700 border-indigo-200' : 'bg-slate-100 text-slate-400 border-slate-200 line-through'}">
+                ${escapeHtml(g.name)}
+              </button>
+            `).join('')}
+          </div>
         </div>
       </div>
     `;
@@ -3775,6 +5987,11 @@ window.formatLoyaltyInput = formatLoyaltyInput;
 window.loadAdminOverview = loadAdminOverview;
 window.loadAdminTxns = window.loadAdminTxns;
 window.loadStaffShiftTxns = loadStaffShiftTxns;
+window.loadChallenges = loadChallenges;
+window.loadMyChallengeProgress = loadMyChallengeProgress;
+window.loadCommunityProfiles = loadCommunityProfiles;
+window.loadAdminChallengeProgress = loadAdminChallengeProgress;
+window.loadVrGames = loadVrGames;
 window.renderRegistrationForm = renderRegistrationForm;
 
 render();
