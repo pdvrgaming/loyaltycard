@@ -120,15 +120,62 @@ function getAllMenuItemsFlat() {
   return VR_MENU_CATEGORIES.flatMap(cat => cat.items.map(it => ({ ...it, categoryTitle: cat.title, price: cat.price })));
 }
 
-function loadSavedMenuSelection() {
+const MENU_STORAGE_KEY = 'pdvr_selected_menu_state';
+
+function loadSavedMenuState() {
   try {
-    const raw = JSON.parse(localStorage.getItem('pdvr_selected_menu_ids') || '[]');
-    return Array.isArray(raw) ? raw : [];
-  } catch { return []; }
+    localStorage.removeItem('pdvr_selected_menu_ids');
+    const raw = JSON.parse(localStorage.getItem(MENU_STORAGE_KEY) || 'null');
+    if (raw && Array.isArray(raw.ids)) return raw;
+  } catch { }
+  return { ids: [], memberId: '', stampsAtSelect: null, paidPlaysAtSelect: null, freeRedeemedAtSelect: null, bankedAtSelect: null };
 }
 
-function saveMenuSelection(ids) {
-  try { localStorage.setItem('pdvr_selected_menu_ids', JSON.stringify(ids)); } catch { }
+function loadSavedMenuSelection() {
+  return loadSavedMenuState().ids;
+}
+
+function saveMenuSelection(ids, cust = state.activeCustomer) {
+  try {
+    if (!ids || ids.length === 0) {
+      localStorage.removeItem(MENU_STORAGE_KEY);
+      return;
+    }
+    const payload = {
+      ids,
+      memberId: cust?.id || '',
+      stampsAtSelect: cust ? Number(cust.stamps || 0) : null,
+      paidPlaysAtSelect: cust ? Number(cust.paidPlays || 0) : null,
+      freeRedeemedAtSelect: cust ? Number(cust.freeRedeemed || 0) : null,
+      bankedAtSelect: cust ? Number(cust.bankedFreePlays || 0) : null
+    };
+    localStorage.setItem(MENU_STORAGE_KEY, JSON.stringify(payload));
+  } catch { }
+}
+
+function syncMenuSelectionWithCustomer(cust) {
+  if (!cust || !state.selectedMenuIds || state.selectedMenuIds.length === 0) return;
+  const saved = loadSavedMenuState();
+  if (saved.memberId && saved.memberId !== cust.id) {
+    state.selectedMenuIds = [];
+    saveMenuSelection([], null);
+    return;
+  }
+  if (!saved.memberId) {
+    // Bind pre-login selection to this customer's current baseline counters
+    saveMenuSelection(state.selectedMenuIds, cust);
+    return;
+  }
+  const playedOrRedeemed =
+    Number(cust.paidPlays || 0) !== Number(saved.paidPlaysAtSelect) ||
+    Number(cust.freeRedeemed || 0) !== Number(saved.freeRedeemedAtSelect) ||
+    Number(cust.stamps || 0) !== Number(saved.stampsAtSelect) ||
+    Number(cust.bankedFreePlays || 0) !== Number(saved.bankedAtSelect);
+
+  if (playedOrRedeemed) {
+    state.selectedMenuIds = [];
+    saveMenuSelection([], null);
+  }
 }
 
 // =========================================================================
@@ -824,6 +871,7 @@ function subscribeToCustomerCard(memberId) {
     trackFirebaseOps(1, 0);
     if (snap.exists()) {
       state.activeCustomer = snap.data();
+      syncMenuSelectionWithCustomer(state.activeCustomer);
       try { localStorage.setItem('pdvr_last_member_id', memberId); } catch { }
       render();
       checkAndShowUnreadPopups();
@@ -1163,6 +1211,8 @@ window.switchCustomerPass = async () => {
   state.activeCustomer = null;
   state.pendingReferrals = [];
   state.pendingReferralsLoadedFor = '';
+  state.selectedMenuIds = [];
+  saveMenuSelection([], null);
   try { localStorage.removeItem('pdvr_last_member_id'); } catch { }
   try { await signOut(auth); } catch { }
   safeReplaceUrl('');
@@ -2861,6 +2911,7 @@ function renderLoyaltyCard(cust) {
                 <div class="flex items-center gap-2">
                   <span class="px-2 py-0.5 rounded-lg bg-indigo-50 text-indigo-700 text-xs font-black">Rs. ${totalAmt}</span>
                   <button onclick="state.customerTab='MENU'; render();" class="text-[11px] font-extrabold text-indigo-600 underline">Change</button>
+                  <button onclick="clearMenuSelection()" class="text-[11px] font-extrabold text-rose-600 underline">Clear</button>
                 </div>
               </div>
               <div class="flex flex-wrap gap-1.5">
@@ -2949,7 +3000,7 @@ function renderRegistrationForm(isSelfRegister) {
 
       <div>
         <label class="text-xs font-bold text-slate-700 block mb-1">Mobile Number *</label>
-        <input id="reg-mobile" type="tel" required placeholder="Enter a valid mobile/*  */ no. to log in the PDVR Pass."
+        <input id="reg-mobile" type="tel" required placeholder="Enter a valid mobile no. to log in the PDVR Pass."
           class="w-full bg-slate-50 border border-slate-300 rounded-xl px-4 py-3 text-sm focus:outline-none focus:border-indigo-500 focus:bg-white" />
       </div>
 
@@ -3113,7 +3164,7 @@ function renderCustomerPortal(root, nav, badge, subtitle) {
           ${icon}<span class="mt-0.5 truncate max-w-full">${label}</span>
         </button>
       `).join('')
-}
+    }
     </div >
   `;
 
@@ -3124,8 +3175,8 @@ function renderCustomerPortal(root, nav, badge, subtitle) {
 
   if (state.customerTab === 'REGISTER') {
     root.innerHTML = `
-      ${ renderAuthErrorBanner() }
-      ${ renderRegistrationForm(true) }
+      ${renderAuthErrorBanner()}
+      ${renderRegistrationForm(true)}
 <div class="text-center mt-6 pb-4 space-y-3">
   <div>${renderBottomInstallLink()}</div>
   <div class="text-[11px] font-semibold text-slate-400 space-x-3">
@@ -3140,7 +3191,7 @@ function renderCustomerPortal(root, nav, badge, subtitle) {
 
   if (!cust) {
     root.innerHTML = `
-      ${ renderAuthErrorBanner() }
+      ${renderAuthErrorBanner()}
       <form onsubmit="customerSignIn(event)" class="max-w-md mx-auto app-card rounded-3xl p-6 space-y-4 mt-4">
         <div>
           <h2 class="text-lg font-black text-slate-900">Sign In to Your Loyalty Card</h2>
@@ -3192,8 +3243,7 @@ function renderCustomerPortal(root, nav, badge, subtitle) {
             <p class="text-xl font-black text-amber-700 mt-0.5">${cust.freeRedeemed || 0}</p>
           </div>
         </div>
-        ${
-  hist.length === 0 ? `<p class="text-xs text-slate-500 text-center py-6">No plays recorded yet.</p>` : `
+        ${hist.length === 0 ? `<p class="text-xs text-slate-500 text-center py-6">No plays recorded yet.</p>` : `
           <div class="space-y-2">
             ${hist.map(h => `
               <div class="flex items-center justify-between bg-slate-50 border border-slate-200 rounded-2xl p-3">
@@ -3215,7 +3265,7 @@ function renderCustomerPortal(root, nav, badge, subtitle) {
     const pendingOnly = (state.pendingReferrals || []).filter(p => !qualifiedIds.has(p.refereeId));
     const refs = [...pendingOnly, ...qualifiedRefs];
     const { cycleClaimed, cycleCount } = getEffectiveCycleStatus(cust);
-    const inviteUrl = getPortalUrl(`ref = ${ cust.id } `);
+    const inviteUrl = getPortalUrl(`ref = ${cust.id} `);
 
     root.innerHTML = `
   < div class="max-w-md mx-auto space-y-4" >
@@ -3283,23 +3333,22 @@ function renderStaffPortal(root, nav, badge, subtitle) {
     return;
   }
 
-  if (subtitle) subtitle.textContent = `${ state.staffProfile.displayName } (${ state.staffProfile.staffId }) • v10`;
+  if (subtitle) subtitle.textContent = `${state.staffProfile.displayName} (${state.staffProfile.staffId}) • v10`;
   nav.classList.remove('hidden');
   nav.innerHTML = `
   < div class="max-w-md mx-auto grid grid-cols-4 gap-1 px-2 pt-1.5" >
-    ${
-      [
-        ['SCAN', 'Scan', ICONS.qr],
-        ['REGISTER', 'Register', ICONS.userPlus],
-        ['SHIFT', 'My Shift', ICONS.history]
-      ].map(([tab, label, icon]) => `
+    ${[
+      ['SCAN', 'Scan', ICONS.qr],
+      ['REGISTER', 'Register', ICONS.userPlus],
+      ['SHIFT', 'My Shift', ICONS.history]
+    ].map(([tab, label, icon]) => `
         <button onclick="switchStaffTab('${tab}')"
           class="flex flex-col items-center py-1.5 rounded-xl text-[11px] font-bold transition ${state.staffTab === tab ? 'text-indigo-600 bg-indigo-50' : 'text-slate-500'
-        }">
+      }">
           ${icon}<span class="mt-0.5">${label}</span>
         </button>
       `).join('')
-}
+    }
 <button onclick="handleSignOut()" class="flex flex-col items-center py-1.5 rounded-xl text-[11px] font-bold text-rose-600">
   ${ICONS.logout}<span class="mt-0.5">Sign Out</span>
 </button>
@@ -3319,8 +3368,7 @@ function renderStaffPortal(root, nav, badge, subtitle) {
       <h2 class="text-base font-black text-slate-900">My Shift Activity</h2>
       <button onclick="loadStaffShiftTxns(true)" class="text-xs font-bold text-indigo-600">Refresh</button>
     </div>
-        ${
-  state.shiftTxns.length === 0 ? `<p class="text-xs text-slate-500 text-center py-6">No transactions recorded in recent shift.</p>` : `
+        ${state.shiftTxns.length === 0 ? `<p class="text-xs text-slate-500 text-center py-6">No transactions recorded in recent shift.</p>` : `
           <div class="space-y-2">
             ${state.shiftTxns.map(t => `
               <div class="flex items-center justify-between gap-2 bg-slate-50 border border-slate-200 rounded-2xl p-3 ${t.undone ? 'opacity-60' : ''}">
@@ -3383,8 +3431,7 @@ function renderStaffPortal(root, nav, badge, subtitle) {
       </div>
     </div>
 
-      ${
-  c ? `
+      ${c ? `
         <div class="app-card rounded-3xl p-5 space-y-4 animate-pop">
           <div class="flex items-center gap-4 border-b border-slate-200 pb-4">
             <img src="${c.photo}" alt="${escapeHtml(c.name)}" class="w-24 h-24 rounded-2xl object-cover border-2 border-indigo-200 bg-slate-100 flex-shrink-0" />
@@ -3403,12 +3450,12 @@ function renderStaffPortal(root, nav, badge, subtitle) {
             <div class="grid grid-cols-2 gap-2.5">
               <button onclick="verifyCustomerPhoto()"
                 class="py-3 rounded-2xl font-extrabold text-sm border flex items-center justify-center gap-1.5 ${isVerified ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-emerald-50 text-emerald-700 border-emerald-200'
-    }">
+      }">
                 ${ICONS.check}<span>Verify</span>
               </button>
               <button onclick="rejectCustomerPhoto()"
                 class="py-3 rounded-2xl font-extrabold text-sm border flex items-center justify-center gap-1.5 ${state.rejected ? 'bg-rose-600 text-white border-rose-600' : 'bg-rose-50 text-rose-700 border-rose-200'
-    }">
+      }">
                 ${ICONS.x}<span>Reject</span>
               </button>
             </div>
@@ -3423,7 +3470,7 @@ function renderStaffPortal(root, nav, badge, subtitle) {
               </button>
               <button onclick="redeemFreePlay()" ${(c.bankedFreePlays || 0) > 0 && !state.busy ? '' : 'disabled'}
                 class="py-3.5 rounded-2xl font-black text-sm flex items-center justify-center gap-1.5 ${(c.bankedFreePlays || 0) > 0 ? 'bg-amber-400 text-slate-950 shadow-md' : 'bg-slate-200 text-slate-400 cursor-not-allowed'
-    }">
+      }">
                 ${ICONS.gift}<span>Redeem Free Play</span>
               </button>
             </div>
@@ -3458,26 +3505,25 @@ function renderAdminPortal(root, nav, badge, subtitle) {
     return;
   }
 
-  if (subtitle) subtitle.textContent = `${ state.staffProfile.displayName } • Management • v10`;
+  if (subtitle) subtitle.textContent = `${state.staffProfile.displayName} • Management • v10`;
   nav.classList.remove('hidden');
   nav.innerHTML = `
   < div class="max-w-2xl mx-auto grid grid-cols-6 gap-0.5 px-1.5 pt-1.5" >
-    ${
-      [
-        ['OVERVIEW', 'Reports', ICONS.chart],
-        ['MEMBERS', 'Members', ICONS.users],
-        ['STAFF', 'Staff', ICONS.shield],
-        ['ACTIVITY', 'Activity', ICONS.history],
-        ['USAGE', 'Usage', ICONS.gauge],
-        ['SETTINGS', 'Setup', ICONS.settings]
-      ].map(([tab, label, icon]) => `
+    ${[
+      ['OVERVIEW', 'Reports', ICONS.chart],
+      ['MEMBERS', 'Members', ICONS.users],
+      ['STAFF', 'Staff', ICONS.shield],
+      ['ACTIVITY', 'Activity', ICONS.history],
+      ['USAGE', 'Usage', ICONS.gauge],
+      ['SETTINGS', 'Setup', ICONS.settings]
+    ].map(([tab, label, icon]) => `
         <button onclick="switchAdminTab('${tab}')"
           class="flex flex-col items-center py-1.5 rounded-xl text-[10px] font-bold transition ${state.adminTab === tab ? 'text-indigo-600 bg-indigo-50' : 'text-slate-500'
-        }">
+      }">
           ${icon}<span class="mt-0.5">${label}</span>
         </button>
       `).join('')
-}
+    }
     </div >
   `;
 
@@ -3679,7 +3725,7 @@ function renderAdminPortal(root, nav, badge, subtitle) {
       ? `https://console.firebase.google.com/project/${activeFirebaseConfig.projectId}/usage`
       : 'https://console.firebase.google.com/';
 
-root.innerHTML = `
+    root.innerHTML = `
       <div class="space-y-4">
         <div class="flex items-center justify-between gap-2">
           <div>
@@ -3738,42 +3784,42 @@ root.innerHTML = `
         </div>
       </div>
     `;
-return;
+    return;
   }
 
-if (state.adminTab === 'ACTIVITY') {
-  if (!state.adminTxnsLoaded) window.loadAdminTxns(true);
-  const staffCounts = {};
-  state.adminTxns.filter(t => !t.undone && (t.type === 'PAID_PLAY' || t.type === 'FREE_REDEEMED')).forEach(t => {
-    const key = t.staffId || 'UNKNOWN';
-    if (!staffCounts[key]) staffCounts[key] = { name: t.staffName || key, paid: 0, free: 0 };
-    if (t.type === 'PAID_PLAY') staffCounts[key].paid += 1;
-    else staffCounts[key].free += 1;
-  });
-  const staffSummaryRows = Object.entries(staffCounts);
+  if (state.adminTab === 'ACTIVITY') {
+    if (!state.adminTxnsLoaded) window.loadAdminTxns(true);
+    const staffCounts = {};
+    state.adminTxns.filter(t => !t.undone && (t.type === 'PAID_PLAY' || t.type === 'FREE_REDEEMED')).forEach(t => {
+      const key = t.staffId || 'UNKNOWN';
+      if (!staffCounts[key]) staffCounts[key] = { name: t.staffName || key, paid: 0, free: 0 };
+      if (t.type === 'PAID_PLAY') staffCounts[key].paid += 1;
+      else staffCounts[key].free += 1;
+    });
+    const staffSummaryRows = Object.entries(staffCounts);
 
-  // Group transactions by Loyalty Card (customerId) for collapsible card view
-  const groupedMap = new Map();
-  state.adminTxns.forEach(t => {
-    const cid = t.customerId || 'UNKNOWN';
-    if (!groupedMap.has(cid)) {
-      groupedMap.set(cid, {
-        customerId: cid,
-        customerName: t.customerName || cid,
-        latestTime: t.time,
-        paidCount: 0,
-        freeCount: 0,
-        txns: []
-      });
-    }
-    const g = groupedMap.get(cid);
-    g.txns.push(t);
-    if (!t.undone && t.type === 'PAID_PLAY') g.paidCount += 1;
-    if (!t.undone && t.type === 'FREE_REDEEMED') g.freeCount += 1;
-  });
-  const cardGroups = Array.from(groupedMap.values());
+    // Group transactions by Loyalty Card (customerId) for collapsible card view
+    const groupedMap = new Map();
+    state.adminTxns.forEach(t => {
+      const cid = t.customerId || 'UNKNOWN';
+      if (!groupedMap.has(cid)) {
+        groupedMap.set(cid, {
+          customerId: cid,
+          customerName: t.customerName || cid,
+          latestTime: t.time,
+          paidCount: 0,
+          freeCount: 0,
+          txns: []
+        });
+      }
+      const g = groupedMap.get(cid);
+      g.txns.push(t);
+      if (!t.undone && t.type === 'PAID_PLAY') g.paidCount += 1;
+      if (!t.undone && t.type === 'FREE_REDEEMED') g.freeCount += 1;
+    });
+    const cardGroups = Array.from(groupedMap.values());
 
-  root.innerHTML = `
+    root.innerHTML = `
       <div class="space-y-4">
         ${staffSummaryRows.length > 0 ? `
           <div class="app-card rounded-3xl p-5 space-y-2.5">
@@ -3813,8 +3859,8 @@ if (state.adminTab === 'ACTIVITY') {
           ${cardGroups.length === 0 ? `<p class="text-xs text-slate-500 text-center py-6">No transactions recorded yet.</p>` : `
             <div class="space-y-2.5">
               ${cardGroups.map(g => {
-    const isOpen = Boolean(state.expandedActivityCards[g.customerId]);
-    return `
+      const isOpen = Boolean(state.expandedActivityCards[g.customerId]);
+      return `
                   <div class="rounded-2xl border ${isOpen ? 'border-indigo-300 bg-indigo-50/20' : 'border-slate-200 bg-slate-50'} overflow-hidden">
                     <button type="button" onclick="toggleActivityCard('${escapeHtml(escapeJsArg(g.customerId))}')"
                       class="w-full p-3.5 flex items-center justify-between gap-2 text-left hover:bg-slate-100/70 transition">
@@ -3854,24 +3900,24 @@ if (state.adminTab === 'ACTIVITY') {
                     ` : ''}
                   </div>
                 `;
-  }).join('')}
+    }).join('')}
             </div>
             ${state.adminTxnsCursor ? `<button onclick="loadAdminTxns(false)" class="w-full py-2.5 rounded-xl bg-slate-100 text-slate-700 text-xs font-extrabold">Load More Transactions</button>` : ''}
           `}
         </div>
       </div>
     `;
-  return;
-}
+    return;
+  }
 
-// SETTINGS / QR / BACKUP
-const customerUrl = getPortalUrl('');
-const staffUrl = getPortalUrl('staff');
-const adminUrl = getPortalUrl('admin');
-renderRealQR('qr-portal-customer', customerUrl, 180);
-renderRealQR('qr-portal-staff', staffUrl, 180);
+  // SETTINGS / QR / BACKUP
+  const customerUrl = getPortalUrl('');
+  const staffUrl = getPortalUrl('staff');
+  const adminUrl = getPortalUrl('admin');
+  renderRealQR('qr-portal-customer', customerUrl, 180);
+  renderRealQR('qr-portal-staff', staffUrl, 180);
 
-root.innerHTML = `
+  root.innerHTML = `
     <div class="space-y-4">
       <div class="app-card rounded-3xl p-5 space-y-4">
         <div>
