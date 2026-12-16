@@ -1021,6 +1021,7 @@ window.handleFirstTimeAdminSetup = async (e) => {
       uid: cred.user.uid,
       staffId: username.toLowerCase(),
       displayName,
+      passPin: String(password).slice(0, 32),
       role: 'admin',
       active: true,
       createdAt: nowIso
@@ -1327,6 +1328,7 @@ async function createCustomerAuthAndRecord({
       name,
       nameLower: name.toLowerCase(),
       mobile,
+      passPin: pin ? String(pin).slice(0, 32) : null,
       photo,
       stamps: 0,
       bankedFreePlays: 0,
@@ -1411,6 +1413,7 @@ async function queueOfflineWalkInRegistration({ name, mobile, pin, photo, refCle
     name,
     nameLower: name.toLowerCase(),
     mobile,
+    passPin: pin ? String(pin).slice(0, 32) : null,
     photo,
     stamps: 0,
     bankedFreePlays: 0,
@@ -1650,7 +1653,7 @@ window.submitAddFamilyMember = async (e) => {
     const { createdId, createdCustomer } = await createCustomerAuthAndRecord({
       name,
       mobile: baseCust.mobile,
-      pin: '',
+      pin: baseCust.passPin || '',
       photo: state.regPhoto,
       referrerId,
       isSelfRegister: true,
@@ -3141,6 +3144,7 @@ window.createStaffAccount = async (e) => {
       uid: cred.user.uid,
       staffId,
       displayName,
+      passPin: String(password).slice(0, 32),
       role: 'staff',
       active: true,
       createdAt: nowIso
@@ -3200,6 +3204,10 @@ window.openEditCustomerModal = (memberId) => {
         <label class="text-xs font-bold text-slate-700 block mb-1">Mobile Number</label>
         <input id="edit-cust-mobile" type="tel" required value="${escapeHtml(cust.mobile)}" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm" />
       </div>
+      <div>
+        <label class="text-xs font-bold text-slate-700 block mb-1">Saved Pass PIN (Recovery)</label>
+        <input id="edit-cust-pin" type="text" maxlength="20" value="${escapeHtml(cust.passPin || '')}" placeholder="Pass PIN" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm font-mono font-bold" />
+      </div>
       <div class="grid grid-cols-2 gap-3">
         <div>
           <label class="text-xs font-bold text-slate-700 block mb-1">Stamps (0-8)</label>
@@ -3226,6 +3234,7 @@ window.saveEditedCustomer = async (e, memberId) => {
   e.preventDefault();
   const name = document.getElementById('edit-cust-name').value.trim();
   const mobile = document.getElementById('edit-cust-mobile').value.replace(/\D/g, '');
+  const passPinVal = (document.getElementById('edit-cust-pin')?.value || '').trim().slice(0, 32);
   const stamps = Math.max(0, Math.min(8, parseInt(document.getElementById('edit-cust-stamps').value, 10) || 0));
   const bankedFreePlays = Math.max(0, parseInt(document.getElementById('edit-cust-banked').value, 10) || 0);
   const photoFile = document.getElementById('edit-cust-photo').files?.[0];
@@ -3259,6 +3268,7 @@ window.saveEditedCustomer = async (e, memberId) => {
       name,
       nameLower: name.toLowerCase(),
       mobile,
+      passPin: passPinVal || prev.passPin || null,
       photo: newPhoto || prev.photo,
       stamps,
       bankedFreePlays,
@@ -3508,6 +3518,7 @@ window.viewCustomerDetailAdmin = async (memberId) => {
           <div>
             <h3 class="text-base font-black text-slate-900">${escapeHtml(c.name)}</h3>
             <p class="text-xs font-mono text-indigo-600">${escapeHtml(c.id)} • ${escapeHtml(c.mobile)}</p>
+            <p class="text-[11px] font-mono font-bold text-amber-700 mt-0.5">Pass PIN: ${escapeHtml(c.passPin || 'Not saved')}</p>
           </div>
         </div>
         <button onclick="closeModal()" class="p-1.5 rounded-xl bg-slate-100 text-slate-500">${ICONS.x}</button>
@@ -3897,6 +3908,8 @@ function renderLoyaltyCard(cust) {
 
   renderRealQR(`qr-pass-${cust.id}`, directPassUrl, 86);
 
+  const hasSwitch = state.customerFamilyCards.length > 1;
+
   return `
     <div class="max-w-md mx-auto space-y-3">
       ${state.isOffline ? `
@@ -3907,6 +3920,35 @@ function renderLoyaltyCard(cust) {
           </span>
         </div>
       ` : ''}
+
+      <!-- Dynamic Top Action Bar Directly Above Digital Loyalty Card -->
+      <div class="grid grid-cols-2 gap-2 items-stretch">
+        <button type="button" onclick="state.customerTab='MENU'; render();"
+          class="bg-white border border-indigo-200 hover:border-indigo-400 rounded-2xl p-3 shadow-sm flex flex-col justify-between text-left transition min-w-0">
+          <p class="text-[11px] font-black uppercase tracking-tight text-slate-900 leading-snug">
+            CHOOSE YOUR VR EXPERIENCE
+          </p>
+          <span class="mt-2 inline-flex items-center gap-1 w-fit px-2.5 py-1 rounded-xl vr-gradient text-white text-[10px] font-black shadow-sm">
+            ${ICONS.gamepad}<span>VR Menu</span>
+          </span>
+        </button>
+
+        <div class="grid ${hasSwitch ? 'grid-cols-2 gap-1.5' : 'grid-cols-1'} min-w-0">
+          <button type="button" onclick="openAddFamilyMemberModal()"
+            class="bg-white border border-indigo-200 hover:border-indigo-400 rounded-2xl p-2 shadow-sm flex flex-col items-center justify-center text-center transition min-w-0">
+            <span class="w-7 h-7 rounded-lg bg-indigo-50 text-indigo-700 flex items-center justify-center flex-shrink-0">${ICONS.userPlus}</span>
+            <span class="text-[10px] font-black text-slate-900 leading-tight mt-1">Add a Member</span>
+          </button>
+          ${hasSwitch ? `
+            <button type="button" onclick="openFamilyChooser()"
+              class="bg-white border border-amber-300 hover:border-amber-400 rounded-2xl p-2 shadow-sm flex flex-col items-center justify-center text-center transition min-w-0">
+              <span class="w-7 h-7 rounded-lg bg-amber-100 text-amber-800 flex items-center justify-center flex-shrink-0">${ICONS.users}</span>
+              <span class="text-[10px] font-black text-slate-900 leading-tight mt-1">Switch Member</span>
+            </button>
+          ` : ''}
+        </div>
+      </div>
+
       <div class="rounded-3xl overflow-hidden border border-[#E2D6BE] shadow-sm bg-[#F5EFE2] text-slate-900">
         <!-- Warm Cream Split Header: Left Photo + Details + Bold Amber ID | Right Tap-to-Zoom QR -->
         <div class="bg-[#EADFC8] px-4 py-4 border-b border-[#DFD2B6] flex items-center justify-between gap-3">
@@ -3989,43 +4031,29 @@ function renderLoyaltyCard(cust) {
         </div>
       </div>
 
-      <!-- Selected VR Experience Banner / Menu Quick Link -->
+      <!-- Selected VR Experience Summary (shown when items picked from VR Menu) -->
       ${(() => {
       const selectedItems = getAllMenuItemsFlat().filter(it => state.selectedMenuIds.includes(it.id));
-      if (selectedItems.length > 0) {
-        const totalAmt = selectedItems.reduce((sum, it) => sum + it.price, 0);
-        return `
-            <div class="bg-white border border-indigo-200 rounded-2xl p-3.5 shadow-sm space-y-2">
-              <div class="flex items-center justify-between gap-2">
-                <span class="text-[11px] font-black uppercase tracking-wider text-indigo-700">Selected VR Play (${selectedItems.length})</span>
-                <div class="flex items-center gap-2">
-                  <span class="px-2 py-0.5 rounded-lg bg-indigo-50 text-indigo-700 text-xs font-black">Rs. ${totalAmt}</span>
-                  <button onclick="state.customerTab='MENU'; render();" class="text-[11px] font-extrabold text-indigo-600 underline">Change</button>
-                  <button onclick="clearMenuSelection()" class="text-[11px] font-extrabold text-rose-600 underline">Clear</button>
-                </div>
-              </div>
-              <div class="flex flex-wrap gap-1.5">
-                ${selectedItems.map(it => `
-                  <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-slate-50 border border-slate-200 text-[11px] font-bold text-slate-800">
-                    ${escapeHtml(it.name)} <span class="text-slate-500">(Rs. ${it.price} • ${escapeHtml(it.ageLabel)})</span>
-                  </span>
-                `).join('')}
-              </div>
-            </div>
-          `;
-      }
+      if (selectedItems.length === 0) return '';
+      const totalAmt = selectedItems.reduce((sum, it) => sum + it.price, 0);
       return `
-          <button onclick="state.customerTab='MENU'; render();"
-            class="w-full bg-white border border-indigo-200 hover:border-indigo-400 rounded-2xl p-3.5 shadow-sm flex items-center justify-between gap-3 text-left transition">
-            <div class="flex items-center gap-3">
-              <span class="w-9 h-9 rounded-xl vr-gradient text-white flex items-center justify-center flex-shrink-0">${ICONS.gamepad}</span>
-              <div>
-                <p class="text-xs font-black text-slate-900">Choose Your VR Experience</p>
-                <p class="text-[11px] text-slate-500">360 (Rs. 100) • Gaming (Rs. 150) • Educational (Rs. 300)</p>
+          <div class="bg-white border border-indigo-200 rounded-2xl p-3.5 shadow-sm space-y-2">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-[11px] font-black uppercase tracking-wider text-indigo-700">Selected VR Play (${selectedItems.length})</span>
+              <div class="flex items-center gap-2">
+                <span class="px-2 py-0.5 rounded-lg bg-indigo-50 text-indigo-700 text-xs font-black">Rs. ${totalAmt}</span>
+                <button onclick="state.customerTab='MENU'; render();" class="text-[11px] font-extrabold text-indigo-600 underline">Change</button>
+                <button onclick="clearMenuSelection()" class="text-[11px] font-extrabold text-rose-600 underline">Clear</button>
               </div>
             </div>
-            <span class="px-2.5 py-1 rounded-xl bg-indigo-50 text-indigo-700 text-[11px] font-black flex-shrink-0">VR Menu</span>
-          </button>
+            <div class="flex flex-wrap gap-1.5">
+              ${selectedItems.map(it => `
+                <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-slate-50 border border-slate-200 text-[11px] font-bold text-slate-800">
+                  ${escapeHtml(it.name)} <span class="text-slate-500">(Rs. ${it.price} • ${escapeHtml(it.ageLabel)})</span>
+                </span>
+              `).join('')}
+            </div>
+          </div>
         `;
     })()}
 
@@ -4047,28 +4075,6 @@ function renderLoyaltyCard(cust) {
             <p class="text-[11px] text-slate-500 mt-0.5 font-mono">${escapeHtml(cust.id)}</p>
           </div>
         </button>
-      </div>
-
-      <!-- Family Passes: Add Member (Same Mobile, No PIN) + Switch Member -->
-      <div class="grid ${state.customerFamilyCards.length > 1 ? 'grid-cols-2' : 'grid-cols-1'} gap-2.5">
-        <button type="button" onclick="openAddFamilyMemberModal()"
-          class="bg-white border border-indigo-200 hover:border-indigo-400 rounded-2xl p-3.5 text-left shadow-sm transition flex items-center gap-3">
-          <span class="w-9 h-9 rounded-xl bg-indigo-50 text-indigo-700 flex items-center justify-center flex-shrink-0">${ICONS.userPlus}</span>
-          <div class="min-w-0">
-            <p class="text-xs font-black text-slate-900 leading-tight">Add a Member</p>
-            <p class="text-[10px] text-slate-500 truncate">Same mobile • No PIN needed</p>
-          </div>
-        </button>
-        ${state.customerFamilyCards.length > 1 ? `
-          <button type="button" onclick="openFamilyChooser()"
-            class="bg-white border border-amber-300 hover:border-amber-400 rounded-2xl p-3.5 text-left shadow-sm transition flex items-center gap-3">
-            <span class="w-9 h-9 rounded-xl bg-amber-100 text-amber-800 flex items-center justify-center flex-shrink-0">${ICONS.users}</span>
-            <div class="min-w-0">
-              <p class="text-xs font-black text-slate-900 leading-tight">Switch Member (${state.customerFamilyCards.length})</p>
-              <p class="text-[10px] text-slate-500 truncate">Pick another family card</p>
-            </div>
-          </button>
-        ` : ''}
       </div>
 
       <div class="flex flex-wrap items-center justify-center gap-4 pt-1">
@@ -5075,21 +5081,34 @@ function renderAdminPortal(root, nav, badge, subtitle) {
             <h3 class="text-sm font-black text-slate-900">Members (${state.adminMembers.length})</h3>
             <button onclick="openModal(renderRegistrationForm(false))" class="text-xs font-extrabold text-indigo-600">+ Add Member</button>
           </div>
-          ${state.adminMembers.length === 0 ? `<p class="text-xs text-slate-500 text-center py-6">No members found.</p>` : state.adminMembers.map(c => `
-            <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2">
-              <div onclick="viewCustomerDetailAdmin('${escapeHtml(c.id)}')" class="flex items-center gap-3 min-w-0 cursor-pointer flex-1">
-                <img src="${c.photo}" class="w-11 h-11 rounded-xl object-cover bg-slate-200 flex-shrink-0" />
-                <div class="min-w-0">
-                  <p class="text-xs font-extrabold text-slate-900 truncate">${escapeHtml(c.name)} <span class="font-mono text-indigo-600">(${escapeHtml(c.id)})</span></p>
-                  <p class="text-[11px] text-slate-500">${escapeHtml(c.mobile)} • ${c.stamps || 0}/9 • Free: ${c.bankedFreePlays || 0}</p>
+          ${state.adminMembers.length === 0 ? `<p class="text-xs text-slate-500 text-center py-6">No members found.</p>` : `
+            <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+              ${state.adminMembers.map(c => `
+                <div class="p-2.5 rounded-2xl bg-slate-50 border border-slate-200 flex flex-col justify-between gap-2 min-w-0">
+                  <div class="flex items-start justify-between gap-1.5">
+                    <img onclick="viewCustomerDetailAdmin('${escapeHtml(c.id)}')" src="${c.photo}" class="w-10 h-10 rounded-xl object-cover bg-slate-200 flex-shrink-0 cursor-pointer border border-white shadow-sm" />
+                    <div class="flex items-center gap-1 flex-shrink-0">
+                      <button onclick="openEditCustomerModal('${escapeHtml(escapeJsArg(c.id))}')" class="p-1.5 rounded-lg bg-white border border-slate-200 text-slate-700" title="Edit">${ICONS.edit}</button>
+                      <button onclick="confirmDeleteCustomer('${escapeHtml(escapeJsArg(c.id))}', '${escapeHtml(escapeJsArg(c.name))}')" class="p-1.5 rounded-lg bg-white border border-rose-200 text-rose-600" title="Delete">${ICONS.trash}</button>
+                    </div>
+                  </div>
+                  <div onclick="viewCustomerDetailAdmin('${escapeHtml(c.id)}')" class="min-w-0 cursor-pointer space-y-0.5">
+                    <p class="text-[11px] font-mono font-black text-indigo-700 truncate">${escapeHtml(c.id)}</p>
+                    <p class="text-xs font-extrabold text-slate-900 truncate">${escapeHtml(c.name)}</p>
+                    <p class="text-[11px] font-mono text-slate-600 truncate">${escapeHtml(c.mobile)}</p>
+                  </div>
+                  <div class="flex flex-wrap items-center justify-between gap-1 pt-1 border-t border-slate-200/80">
+                    <span class="px-1.5 py-0.5 rounded-md bg-amber-100 border border-amber-200 text-amber-900 font-mono text-[10px] font-black">
+                      PIN: ${escapeHtml(c.passPin || '—')}
+                    </span>
+                    <span class="text-[10px] font-extrabold text-slate-700">
+                      ${c.stamps || 0}/9${(c.bankedFreePlays || 0) > 0 ? ` • ${c.bankedFreePlays}F` : ''}
+                    </span>
+                  </div>
                 </div>
-              </div>
-              <div class="flex items-center gap-1 flex-shrink-0">
-                <button onclick="openEditCustomerModal('${escapeHtml(escapeJsArg(c.id))}')" class="p-2 rounded-xl bg-white border border-slate-200 text-slate-700" title="Edit">${ICONS.edit}</button>
-                <button onclick="confirmDeleteCustomer('${escapeHtml(escapeJsArg(c.id))}', '${escapeHtml(escapeJsArg(c.name))}')" class="p-2 rounded-xl bg-white border border-rose-200 text-rose-600" title="Delete">${ICONS.trash}</button>
-              </div>
+              `).join('')}
             </div>
-          `).join('')}
+          `}
 
           ${state.adminMembersCursor ? `
             <button onclick="loadAdminMembers(false)" class="w-full py-2.5 rounded-xl bg-slate-100 text-slate-700 text-xs font-extrabold">
@@ -5118,27 +5137,35 @@ function renderAdminPortal(root, nav, badge, subtitle) {
           </button>
         </form>
 
-        <div class="app-card rounded-3xl p-5 space-y-3">
+        <div class="app-card rounded-3xl p-4 space-y-3">
           <h3 class="text-sm font-black text-slate-900">Active Accounts (${state.adminStaffList.length})</h3>
-          <div class="space-y-2">
+          <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
             ${state.adminStaffList.map(st => `
-              <div class="flex items-center justify-between bg-slate-50 border border-slate-200 rounded-2xl p-3">
-                <div>
-                  <p class="text-xs font-extrabold text-slate-900">${escapeHtml(st.displayName)} <span class="font-mono text-indigo-600">(${escapeHtml(st.staffId)})</span></p>
-                  <p class="text-[11px] text-slate-500 uppercase font-bold">${escapeHtml(st.role)} • ${st.active ? 'ACTIVE' : 'DISABLED'}</p>
+              <div class="bg-slate-50 border border-slate-200 rounded-2xl p-3 flex flex-col justify-between gap-2 min-w-0">
+                <div class="space-y-1 min-w-0">
+                  <div class="flex items-center justify-between gap-1">
+                    <span class="px-1.5 py-0.5 rounded-md bg-indigo-50 border border-indigo-200 font-mono text-[10px] font-black text-indigo-700 truncate">${escapeHtml(st.staffId)}</span>
+                    <span class="px-1.5 py-0.5 rounded-full text-[9px] font-extrabold flex-shrink-0 ${st.role === 'admin' ? 'bg-amber-100 text-amber-800' : (st.active ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-200 text-slate-600')}">
+                      ${st.role === 'admin' ? 'OWNER' : (st.active ? 'ACTIVE' : 'OFF')}
+                    </span>
+                  </div>
+                  <p class="text-xs font-extrabold text-slate-900 truncate">${escapeHtml(st.displayName)}</p>
+                  <p class="inline-block px-1.5 py-0.5 rounded-md bg-amber-100 border border-amber-200 text-amber-900 font-mono text-[10px] font-black">
+                    PIN: ${escapeHtml(st.passPin || '—')}
+                  </p>
                 </div>
                 ${st.role !== 'admin' ? `
-                  <div class="flex items-center gap-1.5">
+                  <div class="flex items-center gap-1.5 pt-1 border-t border-slate-200/80">
                     <button onclick="toggleStaffActive('${escapeHtml(st.uid)}', ${Boolean(st.active)})"
-                      class="px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold border ${st.active ? 'bg-amber-50 border-amber-200 text-amber-800' : 'bg-emerald-50 border-emerald-200 text-emerald-700'}">
+                      class="flex-1 py-1 rounded-lg text-[10px] font-extrabold border ${st.active ? 'bg-amber-50 border-amber-200 text-amber-800' : 'bg-emerald-50 border-emerald-200 text-emerald-700'}">
                       ${st.active ? 'Disable' : 'Enable'}
                     </button>
                     <button onclick="deleteStaffRecord('${escapeHtml(st.uid)}', '${escapeHtml(st.staffId)}')"
-                      class="p-2 rounded-xl bg-white border border-rose-200 text-rose-600">
+                      class="p-1.5 rounded-lg bg-white border border-rose-200 text-rose-600">
                       ${ICONS.trash}
                     </button>
                   </div>
-                ` : `<span class="text-[10px] font-extrabold text-amber-700 bg-amber-100 px-2 py-0.5 rounded-full">OWNER</span>`}
+                ` : ''}
               </div>
             `).join('')}
           </div>

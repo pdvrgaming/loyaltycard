@@ -12,7 +12,7 @@ service cloud.firestore {
     //
     // Collection: staffUsers
     // Document ID: Firebase Auth UID
-    // Fields: uid, staffId, displayName, role ("admin" | "staff"), active (bool), createdAt, updatedAt
+    // Fields: uid, staffId, displayName, role ("admin" | "staff"), active (bool), passPin (string|null, optional), createdAt, updatedAt
     //
     // Collection: counters
     // Document ID: "main"
@@ -25,7 +25,7 @@ service cloud.firestore {
     //   - stamps (0..8), bankedFreePlays (>= 0), freeReady (bool), freeRedeemed (>= 0), paidPlays (>= 0)
     //   - referredBy (string|null), referredByRewarded (bool), qualifiedReferrals (>= 0)
     //   - referralsList (list), recentHistory (list), unreadPopups (list)
-    //   - joined, updatedAt
+    //   - joined, updatedAt, passPin (string|null, optional)
     //
     // Subcollection: customers/{memberId}/pendingReferrals/{refereeId}
     // Fields: refereeId, refereeName, status ("PENDING"), joinedAt
@@ -108,12 +108,13 @@ service cloud.firestore {
 
     function isValidStaffUser(data, docUid) {
       return data.keys().hasAll(['uid', 'staffId', 'displayName', 'role', 'active', 'createdAt']) &&
-        data.keys().hasOnly(['uid', 'staffId', 'displayName', 'role', 'active', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'staffId', 'displayName', 'role', 'active', 'passPin', 'createdAt', 'updatedAt']) &&
         data.uid == docUid &&
         validStr(data, 'staffId', 2, 32) &&
         validStr(data, 'displayName', 1, 60) &&
         (data.role == 'admin' || data.role == 'staff') &&
         data.active is bool &&
+        (!('passPin' in data) || data.passPin == null || (data.passPin is string && data.passPin.size() <= 32)) &&
         validStr(data, 'createdAt', 10, 40);
     }
 
@@ -131,10 +132,11 @@ service cloud.firestore {
           'referredBy', 'referredByRewarded', 'qualifiedReferrals',
           'cycleRefCount', 'cycleRefClaimed',
           'referralsList', 'recentHistory', 'unreadPopups',
-          'joined', 'updatedAt'
+          'joined', 'updatedAt', 'passPin'
         ]) &&
         data.id == memberId &&
         (!('ownerUid' in data) || data.ownerUid == null || (data.ownerUid is string && data.ownerUid.size() <= 128)) &&
+        (!('passPin' in data) || data.passPin == null || (data.passPin is string && data.passPin.size() <= 32)) &&
         validStr(data, 'name', 1, 80) &&
         validStr(data, 'nameLower', 1, 80) &&
         validStr(data, 'mobile', 10, 15) &&
