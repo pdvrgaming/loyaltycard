@@ -36,6 +36,7 @@ import {
   getAllOfflineDirectory,
   deleteOfflineDirectoryCustomer,
   findOfflineCustomerByIdOrMobile,
+  findOfflineCustomersByIdOrMobile,
   getOfflineQueue,
   addOfflineQueueItem,
   removeOfflineQueueItem,
@@ -482,6 +483,7 @@ const state = {
   staffTab: 'SCAN',                // 'SCAN' | 'PLAYERS' | 'REGISTER' | 'SHIFT'
   staffPlayersSearch: '',
   staffPlayersFilter: 'ALL',       // 'ALL' | 'OFFLINE_CREATED' | 'PENDING'
+  staffSearchMatches: [],
   scannedCustomer: null,
   staffLookupCache: {},
   verifiedToken: null,
@@ -1122,58 +1124,69 @@ window.generateAvatarForForm = () => {
   updateRegPhotoPreview();
 };
 
-async function findCustomerByIdOrMobile(rawQuery) {
+async function findCustomersByIdOrMobile(rawQuery) {
   const clean = normalizeMemberOrMobile(rawQuery);
-  if (!clean) return null;
+  if (!clean) return [];
 
   if (clean.startsWith('PDVR-')) {
     const snap = await trackedGetDoc(doc(db, 'customers', clean));
-    if (snap.exists()) return snap.data();
+    return snap.exists() ? [snap.data()] : [];
   }
 
   const digits = clean.replace(/\D/g, '');
   if (digits.length >= 10) {
-    const q = query(collection(db, 'customers'), where('mobile', '==', digits), limit(1));
+    const q = query(collection(db, 'customers'), where('mobile', '==', digits));
     const snaps = await trackedGetDocs(q);
-    if (!snaps.empty) return snaps.docs[0].data();
+    return snaps.docs.map(d => d.data());
   }
-  return null;
+  return [];
+}
+
+async function findCustomerByIdOrMobile(rawQuery) {
+  const matches = await findCustomersByIdOrMobile(rawQuery);
+  return matches[0] || null;
 }
 
 async function createCustomerAuthAndRecord({ name, mobile, pin, photo, referrerId, isSelfRegister, nowIso, dayKey }) {
-  const custEmail = toInternalEmail(mobile, 'customer');
   let ownerUid = '';
-  try {
-    if (isSelfRegister) {
-      const cred = await createUserWithEmailAndPassword(auth, custEmail, toInternalPin(pin));
-      ownerUid = cred.user.uid;
-    } else {
-      const cred = await createUserWithEmailAndPassword(secondaryAuth, custEmail, toInternalPin(pin));
-      ownerUid = cred.user.uid;
-      await signOut(secondaryAuth);
-    }
-  } catch (authErr) {
-    if (authErr?.code === 'auth/email-already-in-use') {
-      let recoveredOrphanUid = '';
+  let familySlot = 1;
+  const maxFamilySlots = 30;
+
+  while (familySlot <= maxFamilySlots) {
+    const alias = familySlot === 1 ? mobile : `${mobile}.${familySlot}`;
+    const custEmail = toInternalEmail(alias, 'customer');
+    try {
       if (isSelfRegister) {
-        try {
-          const existingCred = await signInWithEmailAndPassword(auth, custEmail, toInternalPin(pin));
-          const mapSnap = await trackedGetDoc(doc(db, 'customerUidMap', existingCred.user.uid));
-          if (!mapSnap.exists()) {
-            recoveredOrphanUid = existingCred.user.uid;
-          }
-        } catch { }
-      }
-      if (recoveredOrphanUid) {
-        ownerUid = recoveredOrphanUid;
+        const cred = await createUserWithEmailAndPassword(auth, custEmail, toInternalPin(pin));
+        ownerUid = cred.user.uid;
       } else {
-        const duplicateErr = new Error('ALREADY_REGISTERED');
-        duplicateErr.code = 'pdvr/already-registered';
-        throw duplicateErr;
+        const cred = await createUserWithEmailAndPassword(secondaryAuth, custEmail, toInternalPin(pin));
+        ownerUid = cred.user.uid;
+        await signOut(secondaryAuth);
       }
-    } else {
-      throw authErr;
+      break;
+    } catch (authErr) {
+      if (authErr?.code === 'auth/email-already-in-use') {
+        // Recover deleted-member orphan ONLY for primary slot 1 on self-register
+        if (familySlot === 1 && isSelfRegister) {
+          try {
+            const existingCred = await signInWithEmailAndPassword(auth, custEmail, toInternalPin(pin));
+            const mapSnap = await trackedGetDoc(doc(db, 'customerUidMap', existingCred.user.uid));
+            if (!mapSnap.exists()) {
+              ownerUid = existingCred.user.uid;
+              break;
+            }
+          } catch { }
+        }
+        familySlot += 1;
+      } else {
+        throw authErr;
+      }
     }
+  }
+
+  if (!ownerUid) {
+    throw new Error('Maximum passes reached for this mobile number.');
   }
 
   let createdId = '';
@@ -1207,9 +1220,9 @@ async function createCustomerAuthAndRecord({ name, mobile, pin, photo, referrerI
       unreadPopups: isSelfRegister ? [{
         id: 'POP-WELCOME',
         iconType: 'gift',
-        badge: 'PASS READY',
+        badge: familySlot > 1 ? `FAMILY PASS #${familySlot}` : 'PASS READY',
         title: `Welcome, ${name}`,
-        message: `Your Member ID is ${createdId}. Show your QR code at the VR counter after every paid play to collect stamps.`,
+        message: `Your Member ID is ${createdId}. Show your QR code at the VR counter after every paid play to collect stamps.${familySlot > 1 ? ` (Sign-in ID on another phone: ${mobile}.${familySlot})` : ''}`,
         createdAt: nowIso
       }] : [],
       joined: nowIso,
@@ -1262,16 +1275,10 @@ async function createCustomerAuthAndRecord({ name, mobile, pin, photo, referrerI
 
   await saveCustomersToOfflineDirectory([createdCustomer], false);
   await refreshOfflineMetaState();
-  return { createdId, createdCustomer };
+  return { createdId, createdCustomer, familySlot };
 }
 
 async function queueOfflineWalkInRegistration({ name, mobile, pin, photo, refClean, nowIso }) {
-  const existingLocal = await findOfflineCustomerByIdOrMobile(mobile);
-  if (existingLocal) {
-    showToast('error', 'Already Cached', `${existingLocal.name} (${existingLocal.id}) already uses this mobile number.`);
-    return false;
-  }
-
   const tempId = 'OFFLINE-' + Date.now().toString().slice(-5) + Math.random().toString(36).slice(2, 4).toUpperCase();
   const offlineCustomer = {
     id: tempId,
@@ -1377,7 +1384,7 @@ window.submitRegistration = async (e, isSelfRegister) => {
       }
     }
 
-    const { createdId } = await createCustomerAuthAndRecord({
+    const { createdId, familySlot } = await createCustomerAuthAndRecord({
       name,
       mobile,
       pin,
@@ -1407,7 +1414,7 @@ window.submitRegistration = async (e, isSelfRegister) => {
     } else {
       state.staffTab = 'SCAN';
       await window.lookupCustomerForStaff(createdId);
-      showToast('success', 'Player Registered', `${name} (${createdId}) created and ready to verify.`);
+      showToast('success', 'Player Registered', `${name} (${createdId})${familySlot > 1 ? ` (Family #${familySlot})` : ''} created and ready to verify.`);
     }
   } catch (err) {
     if (err?.code === 'pdvr/already-registered') {
@@ -1435,15 +1442,18 @@ window.customerSignIn = async (e) => {
   if (!navigator.onLine || state.isOffline) {
     return showToast('error', 'Internet Required', 'Connect to internet to sign in on a new device. Already-signed-in cards work offline.');
   }
-  const mobile = document.getElementById('cust-login-mobile').value.replace(/\D/g, '');
+  const rawLogin = document.getElementById('cust-login-mobile').value.trim().replace(/[^0-9.]/g, '');
+  const baseDigits = rawLogin.split('.')[0] || '';
   const pin = document.getElementById('cust-login-pin').value.trim();
-  if (mobile.length < 10) return showToast('error', 'Invalid Mobile', 'Enter your registered 10-digit mobile number.');
+  if (baseDigits.length < 10 || !/^\d{10,15}(\.\d{1,2})?$/.test(rawLogin)) {
+    return showToast('error', 'Invalid Mobile', 'Enter your registered 10-digit mobile number (e.g. 9876543210 or 9876543210.2).');
+  }
   if (pin.length < 4) return showToast('error', 'PIN Required', 'Enter your 4-digit Pass PIN.');
 
   state.busy = true;
   render();
   try {
-    const cred = await signInWithEmailAndPassword(auth, toInternalEmail(mobile, 'customer'), toInternalPin(pin));
+    const cred = await signInWithEmailAndPassword(auth, toInternalEmail(rawLogin, 'customer'), toInternalPin(pin));
     const mapSnap = await trackedGetDoc(doc(db, 'customerUidMap', cred.user.uid));
     if (!mapSnap.exists()) {
       await signOut(auth);
@@ -1553,8 +1563,9 @@ window.lookupCustomerForStaff = async (overrideQuery, bypassCache = false) => {
 
   const cacheKey = normalizeMemberOrMobile(qVal);
   const canQueryLive = navigator.onLine && !state.isOffline && !cacheKey.startsWith('OFFLINE-');
-  // Only short-circuit from RAM cache when offline or explicitly cached offline lookup
-  if (!canQueryLive && !bypassCache && cacheKey && state.staffLookupCache[cacheKey]) {
+  // Only short-circuit from RAM cache when searching offline by unique Member ID
+  if (!canQueryLive && !bypassCache && cacheKey.startsWith('PDVR-') && state.staffLookupCache[cacheKey]) {
+    state.staffSearchMatches = [];
     state.scannedCustomer = computeOfflineMemberPreview(state.staffLookupCache[cacheKey]);
     state.verifiedToken = null;
     state.rejected = false;
@@ -1565,14 +1576,14 @@ window.lookupCustomerForStaff = async (overrideQuery, bypassCache = false) => {
   state.busy = true;
   render();
   try {
-    let found = null;
+    let matches = [];
     let usedOfflineFallback = false;
 
     if (canQueryLive) {
       try {
-        found = await readWithTimeout(findCustomerByIdOrMobile(qVal), 3500);
-        if (found) {
-          await saveCustomersToOfflineDirectory([found], false);
+        matches = await readWithTimeout(findCustomersByIdOrMobile(qVal), 3500);
+        if (matches.length > 0) {
+          await saveCustomersToOfflineDirectory(matches, false);
           await refreshOfflineMetaState();
         }
       } catch (err) {
@@ -1587,11 +1598,12 @@ window.lookupCustomerForStaff = async (overrideQuery, bypassCache = false) => {
       usedOfflineFallback = true;
     }
 
-    if (!found && usedOfflineFallback) {
-      found = await findOfflineCustomerByIdOrMobile(qVal);
+    if (matches.length === 0 && usedOfflineFallback) {
+      matches = await findOfflineCustomersByIdOrMobile(qVal);
     }
 
-    if (!found) {
+    if (matches.length === 0) {
+      state.staffSearchMatches = [];
       state.scannedCustomer = null;
       state.verifiedToken = null;
       state.rejected = false;
@@ -1599,18 +1611,26 @@ window.lookupCustomerForStaff = async (overrideQuery, bypassCache = false) => {
         'error',
         usedOfflineFallback ? 'Not in Offline Cache' : 'Not Found',
         usedOfflineFallback
-          ? `No cached player matches "${qVal.trim()}". Tap Sync Cache when online.`
+          ? `No cached player matches "${qVal.trim()}". Tap Refresh when online.`
           : `No member matches "${qVal.trim()}".`
       );
-    } else {
+    } else if (matches.length === 1) {
+      const found = matches[0];
       state.staffLookupCache[found.id] = found;
-      if (found.mobile) state.staffLookupCache[found.mobile] = found;
+      state.staffSearchMatches = [];
       state.scannedCustomer = computeOfflineMemberPreview(found);
       state.verifiedToken = null;
       state.rejected = false;
       if (usedOfflineFallback) {
         showToast('info', 'Loaded from Offline Cache', `${found.name} loaded cleanly offline.`);
       }
+    } else {
+      matches.forEach(m => { state.staffLookupCache[m.id] = m; });
+      state.staffSearchMatches = matches.map(m => computeOfflineMemberPreview(m));
+      state.scannedCustomer = null;
+      state.verifiedToken = null;
+      state.rejected = false;
+      showToast('info', `${matches.length} Family / Matching Players`, 'Pick the player below to verify or stamp.');
     }
   } catch (err) {
     showToast('error', 'Search Error', err.message);
@@ -1986,12 +2006,20 @@ window.addPaidStamp = async () => {
   await performPaidPlayForCustomer(state.scannedCustomer, { clearScanned: true });
 };
 
+function findLocalOrCachedPlayer(memberId) {
+  return (
+    state.staffLookupCache[memberId] ||
+    state.offlineDirectory.find(c => c.id === memberId) ||
+    state.staffSearchMatches.find(c => c.id === memberId)
+  );
+}
+
 window.selectPlayerFromList = (memberId) => {
-  const base = state.offlineDirectory.find(c => c.id === memberId) || state.staffLookupCache[memberId];
+  const base = findLocalOrCachedPlayer(memberId);
   if (!base) return showToast('error', 'Not Found', 'Player record not found in cache.');
   const preview = computeOfflineMemberPreview(base, state.offlineQueue);
   state.staffLookupCache[base.id] = base;
-  if (base.mobile) state.staffLookupCache[base.mobile] = base;
+  state.staffSearchMatches = [];
   state.scannedCustomer = preview;
   state.verifiedToken = 'TOK-LIST-' + Date.now();
   state.rejected = false;
@@ -2000,10 +2028,16 @@ window.selectPlayerFromList = (memberId) => {
 };
 
 window.quickStampFromList = async (memberId) => {
-  const base = state.offlineDirectory.find(c => c.id === memberId) || state.staffLookupCache[memberId];
+  const base = findLocalOrCachedPlayer(memberId);
   if (!base) return showToast('error', 'Not Found', 'Player record not found in cache.');
   const preview = computeOfflineMemberPreview(base, state.offlineQueue);
   await performPaidPlayForCustomer(preview, { clearScanned: false });
+  if (state.staffSearchMatches.length > 0) {
+    state.staffSearchMatches = state.staffSearchMatches.map(m =>
+      m.id === memberId ? computeOfflineMemberPreview(findLocalOrCachedPlayer(memberId) || m, state.offlineQueue) : m
+    );
+    render();
+  }
 };
 
 async function executeRedeemFreeTransaction(custId, staff, nowIso, dayKey, txnId) {
@@ -2228,11 +2262,14 @@ window.syncOfflineQueue = async (silent = false) => {
       const item = queue[i];
       try {
         if (item.type === 'REGISTER_OFFLINE') {
-          let existingRemote = await findCustomerByIdOrMobile(item.mobile);
+          const existingCandidates = await findCustomersByIdOrMobile(item.mobile);
+          const exactSameChild = existingCandidates.find(
+            c => c.joined === item.createdAt && c.nameLower === String(item.name || '').trim().toLowerCase()
+          );
           let resolvedId = '';
-          if (existingRemote) {
-            resolvedId = existingRemote.id;
-            await saveCustomersToOfflineDirectory([existingRemote], false);
+          if (exactSameChild) {
+            resolvedId = exactSameChild.id;
+            await saveCustomersToOfflineDirectory([exactSameChild], false);
           } else {
             let referrerId = null;
             const rawRef = normalizeMemberOrMobile(item.referrerRaw || '');
@@ -3906,7 +3943,7 @@ function renderCustomerPortal(root, nav, badge, subtitle) {
         </div>
         <div>
           <label class="text-xs font-bold text-slate-700 block mb-1">Registered Mobile Number</label>
-          <input id="cust-login-mobile" type="tel" required autocomplete="tel" placeholder="10-digit mobile number"
+          <input id="cust-login-mobile" type="text" inputmode="decimal" required autocomplete="tel" placeholder="10-digit mobile (or .2 for family #2)"
             class="w-full bg-slate-50 border border-slate-300 rounded-xl px-4 py-3 text-sm focus:outline-none focus:border-indigo-500 focus:bg-white" />
         </div>
         <div>
@@ -4392,6 +4429,20 @@ function renderStaffPortal(root, nav, badge, subtitle) {
           </div>
         </div>
       ` : `
+        ${state.staffSearchMatches.length > 0 ? `
+          <div class="app-card rounded-3xl p-4 space-y-3 border border-indigo-200 bg-indigo-50/40">
+            <div class="flex items-center justify-between gap-2">
+              <div>
+                <h3 class="text-sm font-black text-slate-900">Multiple Players Found (${state.staffSearchMatches.length})</h3>
+                <p class="text-[11px] text-slate-500">Same phone family pass — tap +1 Stamp or Open for the child playing now.</p>
+              </div>
+              <button type="button" onclick="state.staffSearchMatches=[]; render();" class="text-xs font-bold text-slate-500 whitespace-nowrap">Clear</button>
+            </div>
+            <div class="space-y-2">
+              ${state.staffSearchMatches.map(p => renderOfflinePlayerRow(p)).join('')}
+            </div>
+          </div>
+        ` : ''}
         ${offlineCreatedPlayers.length > 0 ? `
           <div class="app-card rounded-3xl p-4 space-y-3 border border-amber-200 bg-amber-50/30">
             <div class="flex items-center justify-between gap-2">
@@ -4405,12 +4456,12 @@ function renderStaffPortal(root, nav, badge, subtitle) {
               ${offlineCreatedPlayers.slice(0, 6).map(p => renderOfflinePlayerRow(p)).join('')}
             </div>
           </div>
-        ` : `
+        ` : state.staffSearchMatches.length === 0 ? `
           <div class="app-card rounded-3xl p-8 text-center text-slate-500">
             <p class="text-sm font-bold text-slate-800">Ready to Scan</p>
             <p class="text-xs mt-1">Scan a player's QR code, enter Member ID / Mobile above, or pick from the Players tab.</p>
           </div>
-        `}
+        ` : ''}
       `}
     </div>
   `;

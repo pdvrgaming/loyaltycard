@@ -103,21 +103,25 @@ export async function deleteOfflineDirectoryCustomer(memberId) {
   } catch { }
 }
 
-export async function findOfflineCustomerByIdOrMobile(rawQuery) {
+export async function findOfflineCustomersByIdOrMobile(rawQuery) {
   const clean = String(rawQuery || '').trim().toUpperCase().replace('VRPASS:', '');
-  if (!clean || clean === 'PDVR-') return null;
+  if (!clean || clean === 'PDVR-') return [];
   const digits = clean.replace(/\D/g, '');
   const normalizedId = /^\d{4,6}$/.test(clean) ? `PDVR-${clean}` : clean;
 
   const list = await getAllOfflineDirectory();
-  let match = list.find((c) => String(c.id || '').toUpperCase() === normalizedId);
-  if (match) return match;
+  const idMatches = list.filter((c) => String(c.id || '').toUpperCase() === normalizedId);
+  if (idMatches.length > 0) return idMatches;
 
   if (digits.length >= 10) {
-    match = list.find((c) => String(c.mobile || '').replace(/\D/g, '') === digits);
-    if (match) return match;
+    return list.filter((c) => String(c.mobile || '').replace(/\D/g, '') === digits);
   }
-  return null;
+  return [];
+}
+
+export async function findOfflineCustomerByIdOrMobile(rawQuery) {
+  const matches = await findOfflineCustomersByIdOrMobile(rawQuery);
+  return matches[0] || null;
 }
 
 export async function getOfflineQueue() {
