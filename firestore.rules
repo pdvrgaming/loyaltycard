@@ -253,7 +253,7 @@ service cloud.firestore {
     // Customer profiles: ONLY the owning customer (ownerUid) or active Staff/Admin can read!
     match /customers/{memberId} {
       allow get: if isStaffOrAdmin() || (isAuthenticated() && resource.data.ownerUid == request.auth.uid);
-      allow list: if isStaffOrAdmin();
+      allow list: if isStaffOrAdmin() || (isAuthenticated() && request.auth.token.firebase.sign_in_provider != 'anonymous' && resource.data.ownerUid == request.auth.uid);
 
       allow create: if isAuthenticated() &&
         isValidCustomer(request.resource.data, memberId) &&

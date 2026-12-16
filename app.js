@@ -473,6 +473,7 @@ const state = {
   selectedMenuIds: loadSavedMenuSelection(),
   customerPassId: resolvedMember || '',
   activeCustomer: null,
+  customerFamilyCards: [],
   pendingReferrals: [],
   pendingReferralsLoadedFor: '',
   regPhoto: '',
@@ -484,6 +485,7 @@ const state = {
   staffPlayersSearch: '',
   staffPlayersFilter: 'ALL',       // 'ALL' | 'OFFLINE_CREATED' | 'PENDING'
   staffSearchMatches: [],
+  staffScanAlert: null,
   scannedCustomer: null,
   staffLookupCache: {},
   verifiedToken: null,
@@ -679,7 +681,7 @@ window.toggleCameraQRScanner = async () => {
             } catch { }
           }
           await stopCameraScanner();
-          await window.lookupCustomerForStaff(extracted);
+          await window.lookupCustomerForStaff(extracted, true, { fromQrScan: true });
         }
       );
     } catch {
@@ -762,12 +764,22 @@ async function checkSetupFlag() {
 
 async function hydrateOfflineSession() {
   if (state.role === 'CUSTOMER') {
-    const cachedCust = await getOfflineMeta('cached_customer_pass');
+    const [cachedCust, cachedFamily] = await Promise.all([
+      getOfflineMeta('cached_customer_pass'),
+      getOfflineMeta('cached_family_cards')
+    ]);
+    if (Array.isArray(cachedFamily) && cachedFamily.length > 0) {
+      state.customerFamilyCards = cachedFamily;
+    }
     if (cachedCust && (!state.customerPassId || cachedCust.id === state.customerPassId)) {
       state.activeCustomer = cachedCust;
       state.customerPassId = cachedCust.id;
       if (state.customerTab === 'REGISTER') state.customerTab = 'CARD';
       syncMenuSelectionWithCustomer(cachedCust);
+      return true;
+    }
+    if (state.customerFamilyCards.length > 0) {
+      if (state.customerTab === 'REGISTER') state.customerTab = 'CARD';
       return true;
     }
     return false;
@@ -826,6 +838,66 @@ async function loadStaffProfile(user) {
   }
 }
 
+function rememberFamilyMemberIdsLocal(uid, ids) {
+  if (!uid || !Array.isArray(ids)) return;
+  try {
+    const key = `pdvr_family_ids_${uid}`;
+    const existing = JSON.parse(localStorage.getItem(key) || '[]');
+    const merged = Array.from(new Set([...(Array.isArray(existing) ? existing : []), ...ids].filter(Boolean)));
+    localStorage.setItem(key, JSON.stringify(merged));
+  } catch { }
+}
+
+function getLocalFamilyMemberIds(uid) {
+  if (!uid) return [];
+  try {
+    const raw = JSON.parse(localStorage.getItem(`pdvr_family_ids_${uid}`) || '[]');
+    return Array.isArray(raw) ? raw.filter(Boolean) : [];
+  } catch { return []; }
+}
+
+function sortFamilyCards(cards) {
+  return [...(cards || [])].sort((a, b) => {
+    const na = parseInt(String(a.id || '').replace(/\D/g, ''), 10) || 0;
+    const nb = parseInt(String(b.id || '').replace(/\D/g, ''), 10) || 0;
+    return na - nb;
+  });
+}
+
+async function loadCustomerFamilyCards(user) {
+  if (!db || !user || user.isAnonymous) return [];
+  const cardsMap = new Map();
+
+  // 1. Primary owner-scoped query (supported by updated firestore.rules)
+  try {
+    const q = query(collection(db, 'customers'), where('ownerUid', '==', user.uid));
+    const snaps = await readWithTimeout(trackedGetDocs(q), 3500);
+    snaps.docs.forEach(d => cardsMap.set(d.id, d.data()));
+  } catch {
+    // 2. Graceful fallback via customerUidMap + locally remembered family IDs (allow get)
+    try {
+      const mapSnap = await readWithTimeout(trackedGetDoc(doc(db, 'customerUidMap', user.uid)), 3500);
+      const ids = new Set(getLocalFamilyMemberIds(user.uid));
+      if (mapSnap.exists()) ids.add(mapSnap.data().memberId);
+      if (state.customerPassId) ids.add(state.customerPassId);
+      await Promise.all(Array.from(ids).map(async (mid) => {
+        try {
+          const snap = await readWithTimeout(trackedGetDoc(doc(db, 'customers', mid)), 3000);
+          if (snap.exists()) cardsMap.set(snap.id, snap.data());
+        } catch { }
+      }));
+    } catch { }
+  }
+
+  const cards = sortFamilyCards(Array.from(cardsMap.values()));
+  if (cards.length > 0) {
+    state.customerFamilyCards = cards;
+    rememberFamilyMemberIdsLocal(user.uid, cards.map(c => c.id));
+    await setOfflineMeta('cached_family_cards', cards);
+  }
+  return cards;
+}
+
 if (auth) {
   onAuthStateChanged(auth, async (user) => {
     if (!user) {
@@ -874,13 +946,21 @@ if (auth) {
     const isCustomerSession = !user.isAnonymous && user.email && user.email.endsWith('@customer.pdvr.local');
     if (state.role === 'CUSTOMER') {
       if (isCustomerSession) {
-        if (!state.customerPassId) {
+        const cards = navigator.onLine && !state.isOffline
+          ? await loadCustomerFamilyCards(user)
+          : (await getOfflineMeta('cached_family_cards')) || [];
+        if (cards.length > 0) state.customerFamilyCards = sortFamilyCards(cards);
+
+        if (!state.customerPassId && state.customerFamilyCards.length === 1) {
+          state.customerPassId = state.customerFamilyCards[0].id;
+        }
+        if (!state.customerPassId && state.customerFamilyCards.length === 0) {
           try {
             const mapSnap = await readWithTimeout(trackedGetDoc(doc(db, 'customerUidMap', user.uid)), 3500);
             if (mapSnap.exists()) state.customerPassId = mapSnap.data().memberId;
           } catch { }
         }
-        if (!state.customerPassId) {
+        if (!state.customerPassId && state.customerFamilyCards.length === 0) {
           const cachedCust = await getOfflineMeta('cached_customer_pass');
           if (cachedCust && (!cachedCust.ownerUid || cachedCust.ownerUid === user.uid)) {
             state.customerPassId = cachedCust.id;
@@ -888,12 +968,17 @@ if (auth) {
         }
         if (state.customerPassId) {
           subscribeToCustomerCard(state.customerPassId);
+        } else if (state.customerFamilyCards.length > 1) {
+          // Multiple family passes on this phone: show chooser list cleanly
+          state.activeCustomer = null;
+          state.customerTab = 'CARD';
         } else {
           await hydrateOfflineSession();
         }
       } else {
         // Anonymous visitor cannot read any customer card until signed in with Mobile + PIN
         state.activeCustomer = null;
+        state.customerFamilyCards = [];
       }
     }
 
@@ -1031,6 +1116,16 @@ function subscribeToCustomerCard(memberId) {
     trackFirebaseOps(1, 0);
     if (snap.exists()) {
       state.activeCustomer = snap.data();
+      // Keep family card cache synced with live stamp counts
+      if (state.customerFamilyCards.length > 0) {
+        const idx = state.customerFamilyCards.findIndex(c => c.id === state.activeCustomer.id);
+        if (idx >= 0) {
+          state.customerFamilyCards[idx] = state.activeCustomer;
+        } else {
+          state.customerFamilyCards = sortFamilyCards([...state.customerFamilyCards, state.activeCustomer]);
+        }
+        setOfflineMeta('cached_family_cards', state.customerFamilyCards);
+      }
       syncMenuSelectionWithCustomer(state.activeCustomer);
       setOfflineMeta('cached_customer_pass', state.activeCustomer);
       try { localStorage.setItem('pdvr_last_member_id', memberId); } catch { }
@@ -1147,42 +1242,70 @@ async function findCustomerByIdOrMobile(rawQuery) {
   return matches[0] || null;
 }
 
-async function createCustomerAuthAndRecord({ name, mobile, pin, photo, referrerId, isSelfRegister, nowIso, dayKey }) {
-  let ownerUid = '';
+async function createCustomerAuthAndRecord({
+  name,
+  mobile,
+  pin,
+  photo,
+  referrerId,
+  isSelfRegister,
+  nowIso,
+  dayKey,
+  existingOwnerUid = '',
+  skipUidMap = false
+}) {
+  let ownerUid = existingOwnerUid || '';
   let familySlot = 1;
-  const maxFamilySlots = 30;
+  let shouldWriteUidMap = !skipUidMap;
 
-  while (familySlot <= maxFamilySlots) {
-    const alias = familySlot === 1 ? mobile : `${mobile}.${familySlot}`;
-    const custEmail = toInternalEmail(alias, 'customer');
+  // When Staff registers another child on an existing mobile, attach to the family's existing login UID
+  if (!ownerUid && !isSelfRegister) {
     try {
-      if (isSelfRegister) {
-        const cred = await createUserWithEmailAndPassword(auth, custEmail, toInternalPin(pin));
-        ownerUid = cred.user.uid;
-      } else {
-        const cred = await createUserWithEmailAndPassword(secondaryAuth, custEmail, toInternalPin(pin));
-        ownerUid = cred.user.uid;
-        await signOut(secondaryAuth);
+      const existingOnMobile = await findCustomersByIdOrMobile(mobile);
+      const sharedUid = existingOnMobile.find(c => c.ownerUid)?.ownerUid;
+      if (sharedUid) {
+        ownerUid = sharedUid;
+        familySlot = existingOnMobile.length + 1;
+        shouldWriteUidMap = false;
       }
-      break;
-    } catch (authErr) {
-      if (authErr?.code === 'auth/email-already-in-use') {
-        // Recover deleted-member orphan ONLY for primary slot 1 on self-register
-        if (familySlot === 1 && isSelfRegister) {
-          try {
-            const existingCred = await signInWithEmailAndPassword(auth, custEmail, toInternalPin(pin));
-            const mapSnap = await trackedGetDoc(doc(db, 'customerUidMap', existingCred.user.uid));
-            if (!mapSnap.exists()) {
-              ownerUid = existingCred.user.uid;
-              break;
-            }
-          } catch { }
+    } catch { }
+  }
+
+  if (!ownerUid) {
+    const maxFamilySlots = 30;
+    while (familySlot <= maxFamilySlots) {
+      const alias = familySlot === 1 ? mobile : `${mobile}.${familySlot}`;
+      const custEmail = toInternalEmail(alias, 'customer');
+      try {
+        if (isSelfRegister) {
+          const cred = await createUserWithEmailAndPassword(auth, custEmail, toInternalPin(pin));
+          ownerUid = cred.user.uid;
+        } else {
+          const cred = await createUserWithEmailAndPassword(secondaryAuth, custEmail, toInternalPin(pin));
+          ownerUid = cred.user.uid;
+          await signOut(secondaryAuth);
         }
-        familySlot += 1;
-      } else {
-        throw authErr;
+        break;
+      } catch (authErr) {
+        if (authErr?.code === 'auth/email-already-in-use') {
+          if (familySlot === 1 && isSelfRegister) {
+            try {
+              const existingCred = await signInWithEmailAndPassword(auth, custEmail, toInternalPin(pin));
+              const mapSnap = await trackedGetDoc(doc(db, 'customerUidMap', existingCred.user.uid));
+              if (!mapSnap.exists()) {
+                ownerUid = existingCred.user.uid;
+                break;
+              }
+            } catch { }
+          }
+          familySlot += 1;
+        } else {
+          throw authErr;
+        }
       }
     }
+  } else if (familySlot === 1) {
+    familySlot = Math.max(2, (state.customerFamilyCards?.length || 1) + 1);
   }
 
   if (!ownerUid) {
@@ -1220,9 +1343,9 @@ async function createCustomerAuthAndRecord({ name, mobile, pin, photo, referrerI
       unreadPopups: isSelfRegister ? [{
         id: 'POP-WELCOME',
         iconType: 'gift',
-        badge: familySlot > 1 ? `FAMILY PASS #${familySlot}` : 'PASS READY',
+        badge: existingOwnerUid ? `FAMILY MEMBER #${familySlot}` : (familySlot > 1 ? `FAMILY PASS #${familySlot}` : 'PASS READY'),
         title: `Welcome, ${name}`,
-        message: `Your Member ID is ${createdId}. Show your QR code at the VR counter after every paid play to collect stamps.${familySlot > 1 ? ` (Sign-in ID on another phone: ${mobile}.${familySlot})` : ''}`,
+        message: `Your Member ID is ${createdId}. Show your QR code at the VR counter after every paid play to collect stamps.`,
         createdAt: nowIso
       }] : [],
       joined: nowIso,
@@ -1236,11 +1359,13 @@ async function createCustomerAuthAndRecord({ name, mobile, pin, photo, referrerI
     }
 
     tx.set(doc(db, 'customers', createdId), createdCustomer);
-    tx.set(doc(db, 'customerUidMap', ownerUid), {
-      uid: ownerUid,
-      memberId: createdId,
-      createdAt: nowIso
-    });
+    if (shouldWriteUidMap) {
+      tx.set(doc(db, 'customerUidMap', ownerUid), {
+        uid: ownerUid,
+        memberId: createdId,
+        createdAt: nowIso
+      });
+    }
     tx.set(doc(db, 'referralCodes', createdId), {
       id: createdId,
       active: true
@@ -1384,7 +1509,7 @@ window.submitRegistration = async (e, isSelfRegister) => {
       }
     }
 
-    const { createdId, familySlot } = await createCustomerAuthAndRecord({
+    const { createdId, createdCustomer, familySlot } = await createCustomerAuthAndRecord({
       name,
       mobile,
       pin,
@@ -1403,6 +1528,11 @@ window.submitRegistration = async (e, isSelfRegister) => {
     trackFirebaseOps(referrerId ? 2 : 1, referrerId ? 7 : 6);
 
     if (isSelfRegister) {
+      if (createdCustomer?.ownerUid) {
+        rememberFamilyMemberIdsLocal(createdCustomer.ownerUid, [createdId]);
+        state.customerFamilyCards = sortFamilyCards([...state.customerFamilyCards, createdCustomer]);
+        await setOfflineMeta('cached_family_cards', state.customerFamilyCards);
+      }
       state.customerPassId = createdId;
       state.customerTab = 'CARD';
       safeReplaceUrl(`member=${createdId}`);
@@ -1436,6 +1566,148 @@ window.submitRegistration = async (e, isSelfRegister) => {
   }
 };
 
+window.openAddFamilyMemberModal = () => {
+  const cust = state.activeCustomer || state.customerFamilyCards[0];
+  if (!cust || !state.authUser || state.authUser.isAnonymous) {
+    return showToast('error', 'Sign In Required', 'Open your main loyalty card first.');
+  }
+  if (!navigator.onLine || state.isOffline) {
+    return showToast('error', 'Internet Required', 'Connect briefly to add a family member, or ask booth staff offline.');
+  }
+  state.regPhoto = '';
+  state.regRefCode = '';
+  openModal(`
+    <form onsubmit="submitAddFamilyMember(event)" class="space-y-4">
+      <div class="flex items-center justify-between">
+        <div>
+          <h3 class="text-lg font-black text-slate-900">Add Family Member</h3>
+          <p class="text-xs text-slate-500">Uses mobile <strong>${escapeHtml(cust.mobile)}</strong> — no new PIN required.</p>
+        </div>
+        <button type="button" onclick="closeModal()" class="p-1.5 rounded-xl bg-slate-100 text-slate-500">${ICONS.x}</button>
+      </div>
+
+      <div class="flex items-center gap-4 bg-slate-50 p-3.5 rounded-2xl border border-slate-200">
+        <div id="reg-preview-box" class="w-20 h-20 rounded-2xl bg-white border-2 border-dashed border-indigo-300 flex items-center justify-center overflow-hidden flex-shrink-0">
+          <span class="text-xs font-bold text-slate-400">Selfie</span>
+        </div>
+        <div class="space-y-2">
+          <label class="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl vr-gradient text-xs font-bold text-white cursor-pointer shadow-sm">
+            ${ICONS.camera}<span>Take Selfie</span>
+            <input type="file" accept="image/*" capture="user" onchange="handlePhotoSelect(this)" class="hidden" />
+          </label>
+          <p class="text-[11px] font-bold text-slate-600">Required for booth verification.</p>
+        </div>
+      </div>
+
+      <div>
+        <label class="text-xs font-bold text-slate-700 block mb-1">Member Full Name *</label>
+        <input id="fam-name" type="text" required placeholder="Child / family member name"
+          class="w-full bg-slate-50 border border-slate-300 rounded-xl px-4 py-3 text-sm focus:outline-none focus:border-indigo-500 focus:bg-white" />
+      </div>
+
+      <div>
+        <label class="text-xs font-bold text-slate-700 block mb-1">Registered Mobile (Locked)</label>
+        <input type="text" value="${escapeHtml(cust.mobile)}" disabled
+          class="w-full bg-slate-100 border border-slate-200 rounded-xl px-4 py-2.5 text-sm font-mono font-bold text-slate-600" />
+      </div>
+
+      <div>
+        <label class="text-xs font-bold text-indigo-700 block mb-1">Friend's Member ID (Optional)</label>
+        <input id="fam-ref" type="text" value="PDVR-" oninput="formatLoyaltyInput(this)" placeholder="PDVR-1001"
+          class="w-full bg-slate-50 border border-slate-300 rounded-xl px-4 py-2.5 text-sm font-mono font-bold focus:outline-none focus:border-indigo-500" />
+      </div>
+
+      <button type="submit" ${state.busy ? 'disabled' : ''} class="w-full py-3.5 rounded-2xl vr-gradient text-white font-black text-sm shadow-md">
+        ${state.busy ? 'Creating Card...' : 'Create Family Card (No PIN)'}
+      </button>
+    </form>
+  `);
+};
+
+window.submitAddFamilyMember = async (e) => {
+  e.preventDefault();
+  const baseCust = state.activeCustomer || state.customerFamilyCards[0];
+  if (!db || !state.authUser || !baseCust || state.busy) return;
+  const name = document.getElementById('fam-name')?.value.trim() || '';
+  const rawRef = document.getElementById('fam-ref')?.value.trim() || '';
+  const refClean = rawRef.toUpperCase() === 'PDVR-' ? '' : normalizeMemberOrMobile(rawRef);
+
+  if (!name) return showToast('error', 'Missing Name', 'Enter the family member name.');
+  if (!state.regPhoto) return showToast('error', 'Selfie Required', 'Take a selfie for booth verification.');
+
+  state.busy = true;
+  render();
+  const nowIso = new Date().toISOString();
+  const dayKey = getDayKey();
+
+  try {
+    let referrerId = null;
+    if (refClean && refClean.startsWith('PDVR-')) {
+      const refCodeSnap = await readWithTimeout(trackedGetDoc(doc(db, 'referralCodes', refClean)), 3500);
+      if (refCodeSnap.exists()) referrerId = refClean;
+    }
+
+    const { createdId, createdCustomer } = await createCustomerAuthAndRecord({
+      name,
+      mobile: baseCust.mobile,
+      pin: '',
+      photo: state.regPhoto,
+      referrerId,
+      isSelfRegister: true,
+      nowIso,
+      dayKey,
+      existingOwnerUid: state.authUser.uid,
+      skipUidMap: true
+    });
+
+    state.regPhoto = '';
+    rememberFamilyMemberIdsLocal(state.authUser.uid, [baseCust.id, createdId]);
+    state.customerFamilyCards = sortFamilyCards([...state.customerFamilyCards, createdCustomer]);
+    await setOfflineMeta('cached_family_cards', state.customerFamilyCards);
+
+    closeModal();
+    state.customerPassId = createdId;
+    state.activeCustomer = createdCustomer;
+    state.customerTab = 'CARD';
+    safeReplaceUrl(`member=${createdId}`);
+    subscribeToCustomerCard(createdId);
+    showToast('success', 'Family Member Added', `${name} (${createdId}) added under ${baseCust.mobile}!`);
+  } catch (err) {
+    showToast('error', 'Could Not Add Member', err.message || 'Please try again.');
+  } finally {
+    state.busy = false;
+    render();
+  }
+};
+
+window.selectCustomerFamilyCard = (memberId) => {
+  const card = state.customerFamilyCards.find(c => c.id === memberId);
+  state.customerPassId = memberId;
+  state.activeCustomer = card || null;
+  state.customerTab = 'CARD';
+  state.pendingReferralsLoadedFor = '';
+  safeReplaceUrl(`member=${memberId}`);
+  if (navigator.onLine && !state.isOffline && state.authUser && !state.authUser.isAnonymous) {
+    subscribeToCustomerCard(memberId);
+  } else if (card) {
+    setOfflineMeta('cached_customer_pass', card);
+  }
+  render();
+};
+
+window.openFamilyChooser = () => {
+  if (state.customerUnsub) {
+    state.customerUnsub();
+    state.customerUnsub = null;
+  }
+  state.customerPassId = '';
+  state.activeCustomer = null;
+  state.customerTab = 'CARD';
+  try { localStorage.removeItem('pdvr_last_member_id'); } catch { }
+  safeReplaceUrl('');
+  render();
+};
+
 window.customerSignIn = async (e) => {
   e.preventDefault();
   if (!db || !auth || state.busy) return;
@@ -1446,7 +1718,7 @@ window.customerSignIn = async (e) => {
   const baseDigits = rawLogin.split('.')[0] || '';
   const pin = document.getElementById('cust-login-pin').value.trim();
   if (baseDigits.length < 10 || !/^\d{10,15}(\.\d{1,2})?$/.test(rawLogin)) {
-    return showToast('error', 'Invalid Mobile', 'Enter your registered 10-digit mobile number (e.g. 9876543210 or 9876543210.2).');
+    return showToast('error', 'Invalid Mobile', 'Enter your registered 10-digit mobile number.');
   }
   if (pin.length < 4) return showToast('error', 'PIN Required', 'Enter your 4-digit Pass PIN.');
 
@@ -1454,12 +1726,29 @@ window.customerSignIn = async (e) => {
   render();
   try {
     const cred = await signInWithEmailAndPassword(auth, toInternalEmail(rawLogin, 'customer'), toInternalPin(pin));
-    const mapSnap = await trackedGetDoc(doc(db, 'customerUidMap', cred.user.uid));
-    if (!mapSnap.exists()) {
-      await signOut(auth);
-      return showToast('error', 'Pass Not Found', 'No loyalty pass linked to this mobile number.');
+    const cards = await loadCustomerFamilyCards(cred.user);
+
+    if (cards.length > 1) {
+      state.customerFamilyCards = cards;
+      state.customerPassId = '';
+      state.activeCustomer = null;
+      state.customerTab = 'CARD';
+      state.pendingReferralsLoadedFor = '';
+      safeReplaceUrl('');
+      showToast('info', `${cards.length} Family Passes Found`, 'Select which member card to open.');
+      return;
     }
-    const memberId = mapSnap.data().memberId;
+
+    let memberId = cards[0]?.id || '';
+    if (!memberId) {
+      const mapSnap = await trackedGetDoc(doc(db, 'customerUidMap', cred.user.uid));
+      if (!mapSnap.exists()) {
+        await signOut(auth);
+        return showToast('error', 'Pass Not Found', 'No loyalty pass linked to this mobile number.');
+      }
+      memberId = mapSnap.data().memberId;
+    }
+
     state.customerPassId = memberId;
     state.customerTab = 'CARD';
     state.pendingReferralsLoadedFor = '';
@@ -1485,11 +1774,13 @@ window.switchCustomerPass = async () => {
   }
   state.customerPassId = '';
   state.activeCustomer = null;
+  state.customerFamilyCards = [];
   state.pendingReferrals = [];
   state.pendingReferralsLoadedFor = '';
   state.selectedMenuIds = [];
   saveMenuSelection([], null);
   await setOfflineMeta('cached_customer_pass', null);
+  await setOfflineMeta('cached_family_cards', null);
   try { localStorage.removeItem('pdvr_last_member_id'); } catch { }
   try { await signOut(auth); } catch { }
   safeReplaceUrl('');
@@ -1556,19 +1847,73 @@ function computeOfflineMemberPreview(baseCust, queue = state.offlineQueue) {
   };
 }
 
-window.lookupCustomerForStaff = async (overrideQuery, bypassCache = false) => {
+let staffScanAlertTimer = null;
+
+window.dismissStaffScanAlert = () => {
+  if (staffScanAlertTimer) {
+    clearTimeout(staffScanAlertTimer);
+    staffScanAlertTimer = null;
+  }
+  state.staffScanAlert = null;
+  render();
+};
+
+async function triggerStaffScanAlert(cust) {
+  if (!cust) return;
+  if (staffScanAlertTimer) {
+    clearTimeout(staffScanAlertTimer);
+    staffScanAlertTimer = null;
+  }
+
+  let familyMatches = [];
+  try {
+    if (cust.mobile) {
+      if (navigator.onLine && !state.isOffline && !String(cust.id).startsWith('OFFLINE-')) {
+        familyMatches = await readWithTimeout(findCustomersByIdOrMobile(cust.mobile), 2000).catch(() => []);
+      }
+      if (familyMatches.length === 0) {
+        familyMatches = await findOfflineCustomersByIdOrMobile(cust.mobile);
+      }
+    }
+  } catch { }
+
+  if (familyMatches.length === 0) familyMatches = [cust];
+  const sorted = sortFamilyCards(familyMatches);
+  const idx = sorted.findIndex(m => m.id === cust.id);
+  const personIndex = idx >= 0 ? idx + 1 : 1;
+  const totalOnMobile = sorted.length;
+
+  state.staffScanAlert = {
+    customer: cust,
+    personIndex,
+    totalOnMobile
+  };
+
+  staffScanAlertTimer = setTimeout(() => {
+    staffScanAlertTimer = null;
+    if (state.staffScanAlert) {
+      state.staffScanAlert = null;
+      render();
+    }
+  }, 3000);
+}
+
+window.lookupCustomerForStaff = async (overrideQuery, bypassCache = false, opts = {}) => {
   if (!db || state.busy) return;
   const qVal = overrideQuery || document.getElementById('staff-search-input')?.value || '';
   if (!qVal.trim()) return showToast('error', 'Enter ID or Mobile', 'Scan QR or type Member ID / mobile number.');
 
   const cacheKey = normalizeMemberOrMobile(qVal);
+  const isDirectIdOrQr = Boolean(opts.fromQrScan) || cacheKey.startsWith('PDVR-') || cacheKey.startsWith('OFFLINE-');
   const canQueryLive = navigator.onLine && !state.isOffline && !cacheKey.startsWith('OFFLINE-');
   // Only short-circuit from RAM cache when searching offline by unique Member ID
   if (!canQueryLive && !bypassCache && cacheKey.startsWith('PDVR-') && state.staffLookupCache[cacheKey]) {
+    const cachedFound = computeOfflineMemberPreview(state.staffLookupCache[cacheKey]);
     state.staffSearchMatches = [];
-    state.scannedCustomer = computeOfflineMemberPreview(state.staffLookupCache[cacheKey]);
+    state.scannedCustomer = cachedFound;
     state.verifiedToken = null;
     state.rejected = false;
+    if (isDirectIdOrQr) await triggerStaffScanAlert(cachedFound);
     render();
     return;
   }
@@ -1616,12 +1961,14 @@ window.lookupCustomerForStaff = async (overrideQuery, bypassCache = false) => {
       );
     } else if (matches.length === 1) {
       const found = matches[0];
+      const preview = computeOfflineMemberPreview(found);
       state.staffLookupCache[found.id] = found;
       state.staffSearchMatches = [];
-      state.scannedCustomer = computeOfflineMemberPreview(found);
+      state.scannedCustomer = preview;
       state.verifiedToken = null;
       state.rejected = false;
-      if (usedOfflineFallback) {
+      if (isDirectIdOrQr) await triggerStaffScanAlert(preview);
+      if (usedOfflineFallback && !isDirectIdOrQr) {
         showToast('info', 'Loaded from Offline Cache', `${found.name} loaded cleanly offline.`);
       }
     } else {
@@ -2283,6 +2630,7 @@ window.syncOfflineQueue = async (silent = false) => {
                 if (refCust) referrerId = refCust.id;
               }
             }
+            const sharedOwnerUid = existingCandidates.find(c => c.ownerUid)?.ownerUid || '';
             const res = await createCustomerAuthAndRecord({
               name: item.name,
               mobile: item.mobile,
@@ -2291,7 +2639,9 @@ window.syncOfflineQueue = async (silent = false) => {
               referrerId,
               isSelfRegister: false,
               nowIso: item.createdAt || new Date().toISOString(),
-              dayKey: item.dayKey || getDayKey()
+              dayKey: item.dayKey || getDayKey(),
+              existingOwnerUid: sharedOwnerUid,
+              skipUidMap: Boolean(sharedOwnerUid)
             });
             resolvedId = res.createdId;
           }
@@ -3699,10 +4049,89 @@ function renderLoyaltyCard(cust) {
         </button>
       </div>
 
+      <!-- Family Passes: Add Member (Same Mobile, No PIN) + Switch Member -->
+      <div class="grid ${state.customerFamilyCards.length > 1 ? 'grid-cols-2' : 'grid-cols-1'} gap-2.5">
+        <button type="button" onclick="openAddFamilyMemberModal()"
+          class="bg-white border border-indigo-200 hover:border-indigo-400 rounded-2xl p-3.5 text-left shadow-sm transition flex items-center gap-3">
+          <span class="w-9 h-9 rounded-xl bg-indigo-50 text-indigo-700 flex items-center justify-center flex-shrink-0">${ICONS.userPlus}</span>
+          <div class="min-w-0">
+            <p class="text-xs font-black text-slate-900 leading-tight">Add a Member</p>
+            <p class="text-[10px] text-slate-500 truncate">Same mobile • No PIN needed</p>
+          </div>
+        </button>
+        ${state.customerFamilyCards.length > 1 ? `
+          <button type="button" onclick="openFamilyChooser()"
+            class="bg-white border border-amber-300 hover:border-amber-400 rounded-2xl p-3.5 text-left shadow-sm transition flex items-center gap-3">
+            <span class="w-9 h-9 rounded-xl bg-amber-100 text-amber-800 flex items-center justify-center flex-shrink-0">${ICONS.users}</span>
+            <div class="min-w-0">
+              <p class="text-xs font-black text-slate-900 leading-tight">Switch Member (${state.customerFamilyCards.length})</p>
+              <p class="text-[10px] text-slate-500 truncate">Pick another family card</p>
+            </div>
+          </button>
+        ` : ''}
+      </div>
+
       <div class="flex flex-wrap items-center justify-center gap-4 pt-1">
         ${renderBottomInstallLink()}
         <button onclick="switchCustomerPass()" class="text-xs font-bold text-slate-500 hover:text-slate-800 underline">
-          Sign Out / Switch Loyalty Card
+          Sign Out / Different Mobile
+        </button>
+      </div>
+    </div>
+  `;
+}
+
+function renderFamilyMemberChooser() {
+  const cards = sortFamilyCards(state.customerFamilyCards);
+  const mobileLabel = cards[0]?.mobile || '';
+  return `
+    <div class="max-w-md mx-auto space-y-4 mt-2">
+      <div class="app-card rounded-3xl p-5 space-y-4">
+        <div class="flex items-center justify-between gap-2">
+          <div class="min-w-0">
+            <h2 class="text-lg font-black text-slate-900">Select Member Card</h2>
+            <p class="text-xs font-mono font-bold text-indigo-600 truncate">${escapeHtml(mobileLabel)} • ${cards.length} Registered</p>
+          </div>
+          <button type="button" onclick="openAddFamilyMemberModal()"
+            class="px-3 py-2 rounded-xl vr-gradient text-white text-xs font-extrabold whitespace-nowrap flex items-center gap-1 shadow-sm">
+            ${ICONS.userPlus}<span>Add Member</span>
+          </button>
+        </div>
+
+        <p class="text-xs text-slate-500 leading-relaxed">
+          Tap the player whose VR stamp card &amp; QR code you want to open right now.
+        </p>
+
+        <div class="space-y-2.5">
+          ${cards.map((fc, idx) => `
+            <button type="button" onclick="selectCustomerFamilyCard('${escapeHtml(escapeJsArg(fc.id))}')"
+              class="w-full p-3.5 rounded-2xl bg-slate-50 hover:bg-indigo-50/50 border border-slate-200 hover:border-indigo-300 transition flex items-center justify-between gap-3 text-left">
+              <div class="flex items-center gap-3 min-w-0">
+                <div class="relative flex-shrink-0">
+                  <img src="${fc.photo || makeDefaultAvatar(fc.name)}" alt="${escapeHtml(fc.name)}"
+                    class="w-14 h-14 rounded-2xl object-cover border-2 border-white shadow-sm bg-white" />
+                  <span class="absolute -top-1.5 -left-1.5 px-1.5 py-0.5 rounded-full bg-slate-900 text-white text-[9px] font-black">#${idx + 1}</span>
+                </div>
+                <div class="min-w-0">
+                  <p class="text-sm font-black text-slate-900 truncate">${escapeHtml(fc.name)}</p>
+                  <p class="text-[11px] font-mono font-bold text-slate-500 truncate">${escapeHtml(fc.mobile || '')}</p>
+                  <div class="flex flex-wrap items-center gap-1.5 mt-1">
+                    <span class="px-2 py-0.5 rounded-lg bg-amber-300 text-slate-950 font-mono text-[10px] font-black">${escapeHtml(fc.id)}</span>
+                    <span class="text-[11px] font-extrabold ${(fc.bankedFreePlays || 0) > 0 ? 'text-amber-700' : 'text-indigo-700'}">
+                      ${fc.stamps || 0}/9 Stamps${(fc.bankedFreePlays || 0) > 0 ? ` • ${fc.bankedFreePlays} Free` : ''}
+                    </span>
+                  </div>
+                </div>
+              </div>
+              <span class="px-3 py-1.5 rounded-xl vr-gradient text-white text-xs font-black flex-shrink-0">Open</span>
+            </button>
+          `).join('')}
+        </div>
+      </div>
+
+      <div class="text-center pb-4">
+        <button onclick="switchCustomerPass()" class="text-xs font-bold text-slate-500 hover:text-slate-800 underline">
+          Sign Out / Sign In with Another Mobile
         </button>
       </div>
     </div>
@@ -3929,6 +4358,10 @@ function renderCustomerPortal(root, nav, badge, subtitle) {
   }
 
   if (!cust) {
+    if (state.customerFamilyCards.length > 0 && (state.isOffline || (state.authUser && !state.authUser.isAnonymous))) {
+      root.innerHTML = renderFamilyMemberChooser();
+      return;
+    }
     root.innerHTML = `
       ${renderAuthErrorBanner()}
       ${state.isOffline ? `
@@ -4347,8 +4780,37 @@ function renderStaffPortal(root, nav, badge, subtitle) {
   // Staff SCAN Tab
   const c = state.scannedCustomer;
   const isVerified = Boolean(state.verifiedToken);
+  const scanAlert = state.staffScanAlert;
 
   root.innerHTML = `
+    ${scanAlert ? `
+      <div class="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4 animate-pop">
+        <div class="max-w-sm w-full bg-white rounded-3xl p-5 shadow-2xl border-2 border-indigo-500 text-center space-y-3.5">
+          <div class="flex items-center justify-between">
+            <span class="px-2.5 py-1 rounded-full bg-indigo-100 text-indigo-800 text-[10px] font-black uppercase tracking-wider">
+              Card #${scanAlert.personIndex}${scanAlert.totalOnMobile > 1 ? ` of ${scanAlert.totalOnMobile} Family` : ''}
+            </span>
+            <span class="text-[10px] font-bold text-slate-400">Auto-closes in 3s</span>
+          </div>
+          <img src="${scanAlert.customer.photo || makeDefaultAvatar(scanAlert.customer.name)}" alt="${escapeHtml(scanAlert.customer.name)}"
+            class="w-20 h-20 rounded-2xl object-cover border-2 border-indigo-200 mx-auto shadow-sm" />
+          <div class="space-y-1">
+            <p class="text-xs font-extrabold uppercase tracking-wider text-indigo-700">
+              This card is #${scanAlert.personIndex} Person ID
+            </p>
+            <h3 class="text-xl font-black text-slate-900">${escapeHtml(scanAlert.customer.name)}</h3>
+            <p class="inline-block px-3 py-1 rounded-xl bg-amber-300 text-slate-950 font-mono text-sm font-black">
+              ${escapeHtml(scanAlert.customer.id)}
+            </p>
+            <p class="text-xs font-mono font-bold text-slate-600 pt-0.5">${escapeHtml(scanAlert.customer.mobile || '')}</p>
+          </div>
+          <button type="button" onclick="dismissStaffScanAlert()"
+            class="w-full py-3 rounded-2xl vr-gradient text-white font-black text-sm shadow-md">
+            Verify &amp; Give Stamp
+          </button>
+        </div>
+      </div>
+    ` : ''}
     <div class="max-w-lg mx-auto space-y-4">
       ${renderStaffOfflineBar()}
       <div class="app-card rounded-3xl p-5 space-y-3">
