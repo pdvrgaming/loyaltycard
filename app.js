@@ -38,7 +38,8 @@ import {
   findOfflineCustomerByIdOrMobile,
   getOfflineQueue,
   addOfflineQueueItem,
-  removeOfflineQueueItem
+  removeOfflineQueueItem,
+  clearOfflineQueue
 } from './offline-store.js';
 
 // =========================================================================
@@ -516,6 +517,7 @@ const state = {
   offlineDirCount: 0,
   lastOfflineSyncAt: null,
   offlineSyncing: false,
+  staffLastAutoSyncMs: 0,
 
   // Busy lock
   busy: false
@@ -570,10 +572,14 @@ window.addEventListener('offline', () => {
 window.addEventListener('online', () => {
   state.isOffline = false;
   render();
-  if ((state.role === 'STAFF' || state.role === 'ADMIN') && state.staffProfile && state.offlineQueue.length > 0) {
-    setTimeout(() => {
-      if (navigator.onLine && !state.isOffline && state.offlineQueue.length > 0) {
-        window.syncOfflineQueue?.(true);
+  if ((state.role === 'STAFF' || state.role === 'ADMIN') && state.staffProfile) {
+    setTimeout(async () => {
+      if (!navigator.onLine || state.isOffline || !state.staffProfile) return;
+      if (state.offlineQueue.length > 0) {
+        await window.syncOfflineQueue?.(true);
+      }
+      if (state.role === 'STAFF' && navigator.onLine && !state.isOffline) {
+        await window.syncBoothDirectory?.(true);
       }
     }, 800);
   }
@@ -801,6 +807,9 @@ async function loadStaffProfile(user) {
     }
     state.staffProfile = data;
     await setOfflineMeta('cached_staff_profile', data);
+    if (state.role === 'STAFF' && navigator.onLine && !state.isOffline && (Date.now() - (state.staffLastAutoSyncMs || 0) > 20000)) {
+      setTimeout(() => { window.syncBoothDirectory?.(true); }, 100);
+    }
     return data;
   } catch (err) {
     if (isNetworkOrOfflineError(err)) {
@@ -1543,7 +1552,9 @@ window.lookupCustomerForStaff = async (overrideQuery, bypassCache = false) => {
   if (!qVal.trim()) return showToast('error', 'Enter ID or Mobile', 'Scan QR or type Member ID / mobile number.');
 
   const cacheKey = normalizeMemberOrMobile(qVal);
-  if (!bypassCache && cacheKey && state.staffLookupCache[cacheKey]) {
+  const canQueryLive = navigator.onLine && !state.isOffline && !cacheKey.startsWith('OFFLINE-');
+  // Only short-circuit from RAM cache when offline or explicitly cached offline lookup
+  if (!canQueryLive && !bypassCache && cacheKey && state.staffLookupCache[cacheKey]) {
     state.scannedCustomer = computeOfflineMemberPreview(state.staffLookupCache[cacheKey]);
     state.verifiedToken = null;
     state.rejected = false;
@@ -1557,7 +1568,7 @@ window.lookupCustomerForStaff = async (overrideQuery, bypassCache = false) => {
     let found = null;
     let usedOfflineFallback = false;
 
-    if (navigator.onLine && !state.isOffline && !cacheKey.startsWith('OFFLINE-')) {
+    if (canQueryLive) {
       try {
         found = await readWithTimeout(findCustomerByIdOrMobile(qVal), 3500);
         if (found) {
@@ -1566,6 +1577,7 @@ window.lookupCustomerForStaff = async (overrideQuery, bypassCache = false) => {
         }
       } catch (err) {
         if (isNetworkOrOfflineError(err)) {
+          state.isOffline = true;
           usedOfflineFallback = true;
         } else {
           throw err;
@@ -2183,10 +2195,11 @@ window.syncBoothDirectory = async (silent = false) => {
 
     await saveCustomersToOfflineDirectory([...remoteCustomers, ...localTempCustomers], true);
     const nowIso = new Date().toISOString();
+    state.staffLastAutoSyncMs = Date.now();
     await setOfflineMeta('lastOfflineSyncAt', nowIso);
     await refreshOfflineMetaState();
     if (!silent) {
-      showToast('success', 'Offline Cache Ready', `${remoteCustomers.length} player passes downloaded for offline use.`);
+      showToast('success', 'Live Players Synced', `${remoteCustomers.length} player passes updated & saved for offline use.`);
     }
   } catch (err) {
     if (!silent) showToast('error', 'Cache Sync Failed', err.message || 'Could not download players.');
@@ -2301,6 +2314,7 @@ window.syncOfflineQueue = async (silent = false) => {
 
     if (syncedCount > 0) {
       await setOfflineMeta('lastOfflineSyncAt', new Date().toISOString());
+      state.staffLookupCache = {};
       state.shiftLoaded = false;
       state.adminOverviewLoaded = false;
       state.adminTxnsLoaded = false;
@@ -2317,6 +2331,9 @@ window.syncOfflineQueue = async (silent = false) => {
   } finally {
     state.offlineSyncing = false;
     render();
+    if (syncedCount > 0 && navigator.onLine && !state.isOffline && state.staffProfile) {
+      window.syncBoothDirectory?.(true);
+    }
   }
 };
 
@@ -2963,7 +2980,7 @@ window.promptClearAllData = () => {
         <button type="button" onclick="closeModal()" class="p-1.5 rounded-xl bg-slate-100 text-slate-500">${ICONS.x}</button>
       </div>
       <div class="bg-rose-50 border border-rose-200 rounded-2xl p-3.5 text-xs text-rose-900 leading-relaxed">
-        This will permanently delete <strong>ALL members, stamps, free plays, referrals, and transaction activity</strong>, and reset Member IDs back to <strong>PDVR-1001</strong>. Your Admin &amp; Staff logins will stay active.
+        A full <strong>JSON backup will download automatically first</strong>, then this will permanently delete <strong>ALL members, stamps, free plays, referrals, and transaction activity</strong> from Cloud &amp; Cache, and reset Member IDs back to <strong>PDVR-1001</strong>. Your Admin &amp; Staff logins will stay active.
       </div>
       <div>
         <label class="text-xs font-bold text-slate-700 block mb-1">Type <span class="font-mono text-rose-700">DELETE ALL</span> to confirm</label>
@@ -2996,6 +3013,22 @@ window.executeClearAllData = async (e) => {
       trackedGetDocs(collection(db, 'stats_daily'))
     ]);
 
+    // 1. Automatically download full JSON DB backup BEFORE wiping Cloud & Cache
+    const backupPayload = {
+      exportedAt: new Date().toISOString(),
+      reason: 'pre-clear-backup',
+      customers: custSnaps.docs.map(d => d.data()),
+      transactions: txnSnaps.docs.map(d => d.data()),
+      dailyStats: dailySnaps.docs.map(d => d.data())
+    };
+    downloadFile(
+      `pdvr-backup-${getDayKey()}-pre-clear.json`,
+      JSON.stringify(backupPayload, null, 2),
+      'application/json'
+    );
+    await new Promise(r => setTimeout(r, 250));
+
+    // 2. Wipe Cloud Firestore data
     const refsToDelete = [];
     for (const d of custSnaps.docs) {
       const c = d.data();
@@ -3022,6 +3055,20 @@ window.executeClearAllData = async (e) => {
     });
     await trackedSetDoc(doc(db, 'counters', 'main'), { nextMemberNumber: 1001 });
 
+    // 3. Wipe local IndexedDB cache, offline queue, and cached browser storage
+    await Promise.all([
+      saveCustomersToOfflineDirectory([], true),
+      clearOfflineQueue(),
+      setOfflineMeta('cached_customer_pass', null),
+      setOfflineMeta('lastOfflineSyncAt', null)
+    ]);
+    try {
+      localStorage.removeItem('pdvr_daily_cache_v1');
+      localStorage.removeItem('pdvr_last_member_id');
+      localStorage.removeItem(MENU_STORAGE_KEY);
+    } catch { }
+    await refreshOfflineMetaState();
+
     state.adminMembers = [];
     state.adminAllMembersCache = null;
     state.adminMembersCursor = null;
@@ -3038,12 +3085,13 @@ window.executeClearAllData = async (e) => {
     state.scannedCustomer = null;
     state.verifiedToken = null;
     state.rejected = false;
+    state.staffLastAutoSyncMs = 0;
     state.adminOverviewLoaded = false;
     state.adminMembersLoaded = false;
     state.adminTxnsLoaded = false;
     state.shiftLoaded = false;
 
-    showToast('success', 'All Data Cleared', 'All members, stamps, referrals, and activity data wiped clean.');
+    showToast('success', 'Backup Saved & Data Cleared', 'JSON backup downloaded; cloud database and local caches wiped clean.');
   } catch (err) {
     showToast('error', 'Clear Failed', err.message || 'Could not clear all data.');
   } finally {
@@ -3473,17 +3521,23 @@ function renderLoyaltyCard(cust) {
         </div>
       ` : ''}
       <div class="rounded-3xl overflow-hidden border border-[#E2D6BE] shadow-sm bg-[#F5EFE2] text-slate-900">
-        <!-- Warm Cream Split Header: Left Details + Large Bold Amber ID | Right Tap-to-Zoom QR -->
+        <!-- Warm Cream Split Header: Left Photo + Details + Bold Amber ID | Right Tap-to-Zoom QR -->
         <div class="bg-[#EADFC8] px-4 py-4 border-b border-[#DFD2B6] flex items-center justify-between gap-3">
-          <div class="min-w-0 flex-1 space-y-1.5">
+          <div class="min-w-0 flex-1 space-y-2">
             <div class="inline-flex items-center gap-1.5">
               <img src="./pdvr_logo-D3KNpztM.png" alt="PDVR" class="w-5 h-5 rounded-md object-cover border border-white/80" />
               <span class="text-[10px] font-black uppercase tracking-[0.18em] text-[#6E5F44]">PDVR Gaming</span>
             </div>
-            <h2 class="text-base font-bold text-slate-950 leading-snug break-words">
-              ${escapeHtml(cust.name)}
-            </h2>
-            <p class="text-xs font-mono font-bold text-[#6E5F44]">${escapeHtml(cust.mobile || '')}</p>
+            <div class="flex items-center gap-2.5">
+              <img src="${cust.photo || makeDefaultAvatar(cust.name)}" alt="${escapeHtml(cust.name)}"
+                class="w-12 h-12 rounded-2xl object-cover border-2 border-white shadow-sm bg-slate-100 flex-shrink-0" />
+              <div class="min-w-0">
+                <h2 class="text-base font-bold text-slate-950 leading-snug break-words">
+                  ${escapeHtml(cust.name)}
+                </h2>
+                <p class="text-xs font-mono font-bold text-[#6E5F44] truncate">${escapeHtml(cust.mobile || '')}</p>
+              </div>
+            </div>
             <div class="flex flex-wrap items-center gap-2 pt-0.5">
               <span class="inline-block bg-amber-400 text-slate-950 border border-amber-500 px-3.5 py-1.5 rounded-xl font-mono text-base font-black tracking-wider shadow-sm">
                 ${escapeHtml(cust.id)}
@@ -3983,10 +4037,10 @@ function renderStaffOfflineBar() {
         <span class="w-2.5 h-2.5 rounded-full flex-shrink-0 ${offline ? 'bg-amber-500' : 'bg-emerald-500'}"></span>
         <div class="min-w-0">
           <p class="text-xs font-black text-slate-900 leading-tight">
-            ${offline ? 'Offline Mode' : 'Online'} • ${state.offlineDirCount} Cached
+            ${offline ? `Offline Mode • ${state.offlineDirCount} Cached` : `Live • ${state.offlineDirCount} Players`}
             ${pending > 0 ? `<span class="ml-1 px-2 py-0.5 rounded-full bg-amber-200 text-amber-950 text-[10px] font-black">${pending} Pending</span>` : ''}
           </p>
-          <p class="text-[10px] text-slate-500 truncate">Last cache: ${escapeHtml(lastSyncLabel)}</p>
+          <p class="text-[10px] text-slate-500 truncate">${offline ? 'Last sync' : 'Synced'}: ${escapeHtml(lastSyncLabel)}</p>
         </div>
       </div>
       <div class="flex items-center gap-1.5 flex-shrink-0">
@@ -3998,7 +4052,7 @@ function renderStaffOfflineBar() {
         ` : ''}
         <button type="button" onclick="syncBoothDirectory()" ${state.offlineSyncing || offline ? 'disabled' : ''}
           class="px-2.5 py-1.5 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-700 text-[11px] font-extrabold flex items-center gap-1 whitespace-nowrap ${offline ? 'opacity-50' : ''}">
-          ${ICONS.download}<span>${state.offlineSyncing ? 'Busy...' : 'Sync Cache'}</span>
+          ${ICONS.refresh}<span>${state.offlineSyncing ? 'Syncing...' : 'Refresh'}</span>
         </button>
       </div>
     </div>
@@ -4366,6 +4420,9 @@ window.switchStaffTab = async (tab) => {
   await stopCameraScanner();
   state.staffTab = tab;
   render();
+  if ((tab === 'PLAYERS' || tab === 'SCAN') && navigator.onLine && !state.isOffline && (Date.now() - (state.staffLastAutoSyncMs || 0) > 15000)) {
+    window.syncBoothDirectory?.(true);
+  }
 };
 
 function renderAdminPortal(root, nav, badge, subtitle) {
