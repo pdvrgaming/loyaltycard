@@ -248,8 +248,7 @@ function formatShortTime(iso) {
 }
 
 function maskMobile(m) {
-  const s = String(m || '');
-  return s.length >= 6 ? `${s.slice(0, 2)}XXXX${s.slice(-4)}` : '******';
+  return String(m || '');
 }
 
 function normalizeMemberOrMobile(raw) {
@@ -479,7 +478,9 @@ const state = {
   customerUnsub: null,
 
   // Staff state
-  staffTab: 'SCAN',                // 'SCAN' | 'REGISTER' | 'SHIFT'
+  staffTab: 'SCAN',                // 'SCAN' | 'PLAYERS' | 'REGISTER' | 'SHIFT'
+  staffPlayersSearch: '',
+  staffPlayersFilter: 'ALL',       // 'ALL' | 'OFFLINE_CREATED' | 'PENDING'
   scannedCustomer: null,
   staffLookupCache: {},
   verifiedToken: null,
@@ -511,6 +512,7 @@ const state = {
   // Offline & Sync Queue state
   isOffline: typeof navigator !== 'undefined' ? !navigator.onLine : false,
   offlineQueue: [],
+  offlineDirectory: [],
   offlineDirCount: 0,
   lastOfflineSyncAt: null,
   offlineSyncing: false,
@@ -552,7 +554,8 @@ async function refreshOfflineMetaState() {
       getOfflineMeta('lastOfflineSyncAt')
     ]);
     state.offlineQueue = queue;
-    state.offlineDirCount = dir.length;
+    state.offlineDirectory = Array.isArray(dir) ? dir : [];
+    state.offlineDirCount = state.offlineDirectory.length;
     state.lastOfflineSyncAt = lastSync;
   } catch { }
 }
@@ -568,7 +571,11 @@ window.addEventListener('online', () => {
   state.isOffline = false;
   render();
   if ((state.role === 'STAFF' || state.role === 'ADMIN') && state.staffProfile && state.offlineQueue.length > 0) {
-    window.syncOfflineQueue?.(true);
+    setTimeout(() => {
+      if (navigator.onLine && !state.isOffline && state.offlineQueue.length > 0) {
+        window.syncOfflineQueue?.(true);
+      }
+    }, 800);
   }
 });
 
@@ -1256,7 +1263,7 @@ async function queueOfflineWalkInRegistration({ name, mobile, pin, photo, refCle
     return false;
   }
 
-  const tempId = 'OFFLINE-' + Date.now().toString().slice(-6);
+  const tempId = 'OFFLINE-' + Date.now().toString().slice(-5) + Math.random().toString(36).slice(2, 4).toUpperCase();
   const offlineCustomer = {
     id: tempId,
     ownerUid: '',
@@ -1302,12 +1309,15 @@ async function queueOfflineWalkInRegistration({ name, mobile, pin, photo, refCle
   await refreshOfflineMetaState();
   state.regPhoto = '';
   state.regRefCode = '';
-  state.staffTab = 'SCAN';
+  // Stay on Register tab so Staff can quickly register multiple walk-in players back-to-back
+  state.staffTab = 'REGISTER';
   const preview = computeOfflineMemberPreview(offlineCustomer, state.offlineQueue);
+  state.staffLookupCache[tempId] = offlineCustomer;
+  if (mobile) state.staffLookupCache[mobile] = offlineCustomer;
   state.scannedCustomer = preview;
   state.verifiedToken = null;
   state.rejected = false;
-  showToast('success', 'Offline Player Saved', `${name} (${tempId}) cached offline. Will sync when online.`);
+  showToast('success', 'Player Added Offline', `${name} (${tempId}) added to Offline Players list. Register next player or open Players.`);
   return true;
 }
 
@@ -1877,7 +1887,7 @@ async function executePaidPlayTransaction(custId, staff, nowIso, dayKey, txnId) 
   return { updatedCustomerSnapshot, createdMainTxn, bonusGrantedToReferrer, bonusInfo };
 }
 
-async function queueOfflineStampAction(cust, staff, nowIso, dayKey, txnId) {
+async function queueOfflineStampAction(cust, staff, nowIso, dayKey, txnId, { clearScanned = true } = {}) {
   await addOfflineQueueItem({
     queueId: 'Q-' + txnId,
     type: 'PAID_PLAY',
@@ -1892,26 +1902,24 @@ async function queueOfflineStampAction(cust, staff, nowIso, dayKey, txnId) {
     createdAtMs: Date.now()
   });
   await refreshOfflineMetaState();
-  const preview = computeOfflineMemberPreview(
-    state.staffLookupCache[cust.id] || cust,
-    state.offlineQueue
-  );
-  state.verifiedToken = null;
-  state.rejected = false;
-  state.scannedCustomer = null;
-  showToast('info', `Saved Offline (+1 Stamp)`, `${cust.name} (${preview.stamps}/9) queued. Will sync when online.`);
+  const baseCust = state.offlineDirectory.find(c => c.id === cust.id) || state.staffLookupCache[cust.id] || cust;
+  const preview = computeOfflineMemberPreview(baseCust, state.offlineQueue);
+  if (clearScanned) {
+    state.verifiedToken = null;
+    state.rejected = false;
+    state.scannedCustomer = null;
+  } else if (state.scannedCustomer?.id === cust.id) {
+    state.scannedCustomer = preview;
+  }
+  showToast('info', `Saved Offline (+1 Stamp)`, `${cust.name} (${preview.stamps}/9${preview.bankedFreePlays > 0 ? ` • ${preview.bankedFreePlays} Free` : ''}) queued. Auto-syncs when online.`);
 }
 
-window.addPaidStamp = async () => {
-  if (!state.verifiedToken || !state.scannedCustomer || !state.staffProfile || state.busy) {
-    return showToast('error', 'Verification Needed', 'Verify customer photo first.');
-  }
-
+async function performPaidPlayForCustomer(cust, { clearScanned = true } = {}) {
+  if (!cust || !state.staffProfile || state.busy) return;
   state.busy = true;
   render();
 
   const staff = state.staffProfile;
-  const cust = state.scannedCustomer;
   const custId = cust.id;
   const nowIso = new Date().toISOString();
   const dayKey = getDayKey();
@@ -1919,16 +1927,20 @@ window.addPaidStamp = async () => {
 
   try {
     if (!navigator.onLine || state.isOffline || custId.startsWith('OFFLINE-')) {
-      await queueOfflineStampAction(cust, staff, nowIso, dayKey, txnId);
+      await queueOfflineStampAction(cust, staff, nowIso, dayKey, txnId, { clearScanned });
       return;
     }
 
     const { updatedCustomerSnapshot, createdMainTxn, bonusGrantedToReferrer, bonusInfo } =
       await executePaidPlayTransaction(custId, staff, nowIso, dayKey, txnId);
 
-    state.verifiedToken = null;
-    state.rejected = false;
-    state.scannedCustomer = null;
+    if (clearScanned) {
+      state.verifiedToken = null;
+      state.rejected = false;
+      state.scannedCustomer = null;
+    } else if (state.scannedCustomer?.id === updatedCustomerSnapshot.id) {
+      state.scannedCustomer = updatedCustomerSnapshot;
+    }
     state.staffLookupCache[updatedCustomerSnapshot.id] = updatedCustomerSnapshot;
     if (updatedCustomerSnapshot.mobile) state.staffLookupCache[updatedCustomerSnapshot.mobile] = updatedCustomerSnapshot;
     await refreshOfflineMetaState();
@@ -1945,7 +1957,7 @@ window.addPaidStamp = async () => {
   } catch (err) {
     if (isNetworkOrOfflineError(err)) {
       state.isOffline = true;
-      await queueOfflineStampAction(cust, staff, nowIso, dayKey, txnId);
+      await queueOfflineStampAction(cust, staff, nowIso, dayKey, txnId, { clearScanned });
     } else {
       showToast('error', 'Stamp Failed', err.message || 'Could not save stamp.');
     }
@@ -1953,6 +1965,33 @@ window.addPaidStamp = async () => {
     state.busy = false;
     render();
   }
+}
+
+window.addPaidStamp = async () => {
+  if (!state.verifiedToken || !state.scannedCustomer || !state.staffProfile || state.busy) {
+    return showToast('error', 'Verification Needed', 'Verify customer photo first.');
+  }
+  await performPaidPlayForCustomer(state.scannedCustomer, { clearScanned: true });
+};
+
+window.selectPlayerFromList = (memberId) => {
+  const base = state.offlineDirectory.find(c => c.id === memberId) || state.staffLookupCache[memberId];
+  if (!base) return showToast('error', 'Not Found', 'Player record not found in cache.');
+  const preview = computeOfflineMemberPreview(base, state.offlineQueue);
+  state.staffLookupCache[base.id] = base;
+  if (base.mobile) state.staffLookupCache[base.mobile] = base;
+  state.scannedCustomer = preview;
+  state.verifiedToken = 'TOK-LIST-' + Date.now();
+  state.rejected = false;
+  state.staffTab = 'SCAN';
+  render();
+};
+
+window.quickStampFromList = async (memberId) => {
+  const base = state.offlineDirectory.find(c => c.id === memberId) || state.staffLookupCache[memberId];
+  if (!base) return showToast('error', 'Not Found', 'Player record not found in cache.');
+  const preview = computeOfflineMemberPreview(base, state.offlineQueue);
+  await performPaidPlayForCustomer(preview, { clearScanned: false });
 };
 
 async function executeRedeemFreeTransaction(custId, staff, nowIso, dayKey, txnId) {
@@ -3444,6 +3483,7 @@ function renderLoyaltyCard(cust) {
             <h2 class="text-base font-bold text-slate-950 leading-snug break-words">
               ${escapeHtml(cust.name)}
             </h2>
+            <p class="text-xs font-mono font-bold text-[#6E5F44]">${escapeHtml(cust.mobile || '')}</p>
             <div class="flex flex-wrap items-center gap-2 pt-0.5">
               <span class="inline-block bg-amber-400 text-slate-950 border border-amber-500 px-3.5 py-1.5 rounded-xl font-mono text-base font-black tracking-wider shadow-sm">
                 ${escapeHtml(cust.id)}
@@ -3965,6 +4005,53 @@ function renderStaffOfflineBar() {
   `;
 }
 
+function getSortedBoothPlayers() {
+  const dir = Array.isArray(state.offlineDirectory) ? state.offlineDirectory : [];
+  const enriched = dir.map(c => computeOfflineMemberPreview(c, state.offlineQueue));
+  enriched.sort((a, b) => {
+    if (Boolean(a.isOfflineTemp) !== Boolean(b.isOfflineTemp)) return a.isOfflineTemp ? -1 : 1;
+    if ((a.pendingOfflineCount || 0) !== (b.pendingOfflineCount || 0)) {
+      return (b.pendingOfflineCount || 0) - (a.pendingOfflineCount || 0);
+    }
+    return String(b.joined || b.updatedAt || '').localeCompare(String(a.joined || a.updatedAt || ''));
+  });
+  return enriched;
+}
+
+function renderOfflinePlayerRow(p) {
+  const safeId = escapeHtml(escapeJsArg(p.id));
+  return `
+    <div class="p-3 rounded-2xl border ${p.isOfflineTemp ? 'bg-amber-50/50 border-amber-200' : 'bg-slate-50 border-slate-200'} flex items-center justify-between gap-2.5">
+      <div onclick="selectPlayerFromList('${safeId}')" class="flex items-center gap-3 min-w-0 flex-1 cursor-pointer">
+        <img src="${p.photo}" alt="${escapeHtml(p.name)}" class="w-12 h-12 rounded-xl object-cover border border-slate-200 bg-white flex-shrink-0" />
+        <div class="min-w-0">
+          <p class="text-xs font-black text-slate-900 truncate">${escapeHtml(p.name)}</p>
+          <p class="text-[11px] font-mono font-bold text-slate-600 truncate">${escapeHtml(p.mobile || '')}</p>
+          <div class="flex flex-wrap items-center gap-1 mt-0.5">
+            <span class="px-1.5 py-0.5 rounded-md font-mono text-[10px] font-extrabold ${p.isOfflineTemp ? 'bg-amber-200 text-amber-950' : 'bg-indigo-100 text-indigo-800'}">
+              ${escapeHtml(p.id)}
+            </span>
+            <span class="text-[10px] font-extrabold ${(p.bankedFreePlays || 0) > 0 ? 'text-amber-700' : 'text-indigo-700'}">
+              ${p.stamps || 0}/9${(p.bankedFreePlays || 0) > 0 ? ` • ${p.bankedFreePlays} Free` : ''}
+            </span>
+            ${p.pendingOfflineCount > 0 ? `<span class="px-1.5 py-0.5 rounded-md bg-amber-100 text-amber-900 text-[9px] font-black">${p.pendingOfflineCount} Queued</span>` : ''}
+          </div>
+        </div>
+      </div>
+      <div class="flex flex-col sm:flex-row items-end sm:items-center gap-1.5 flex-shrink-0">
+        <button type="button" onclick="quickStampFromList('${safeId}')" ${state.busy ? 'disabled' : ''}
+          class="px-2.5 py-1.5 rounded-xl vr-gradient text-white text-[11px] font-black shadow-sm whitespace-nowrap flex items-center gap-1">
+          ${ICONS.bolt}<span>+1 Stamp</span>
+        </button>
+        <button type="button" onclick="selectPlayerFromList('${safeId}')"
+          class="px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-slate-700 text-[11px] font-bold whitespace-nowrap">
+          Open
+        </button>
+      </div>
+    </div>
+  `;
+}
+
 function renderStaffPortal(root, nav, badge, subtitle) {
   if (badge) {
     badge.textContent = 'Staff Booth';
@@ -3979,28 +4066,117 @@ function renderStaffPortal(root, nav, badge, subtitle) {
   }
 
   if (subtitle) subtitle.textContent = `${state.staffProfile.displayName} (${state.staffProfile.staffId}) • v10`;
+  const allPlayers = getSortedBoothPlayers();
+  const offlineCreatedPlayers = allPlayers.filter(p => p.isOfflineTemp);
+
   nav.classList.remove('hidden');
   nav.innerHTML = `
-    <div class="max-w-md mx-auto grid grid-cols-4 gap-1 px-2 pt-1.5">
+    <div class="max-w-md mx-auto grid grid-cols-5 gap-0.5 px-1 pt-1.5">
       ${[
       ['SCAN', 'Scan', ICONS.qr],
+      ['PLAYERS', offlineCreatedPlayers.length > 0 ? `Players (${offlineCreatedPlayers.length})` : 'Players', ICONS.users],
       ['REGISTER', 'Register', ICONS.userPlus],
-      ['SHIFT', 'My Shift', ICONS.history]
+      ['SHIFT', 'Shift', ICONS.history]
     ].map(([tab, label, icon]) => `
         <button onclick="switchStaffTab('${tab}')"
-          class="flex flex-col items-center py-1.5 rounded-xl text-[11px] font-bold transition ${state.staffTab === tab ? 'text-indigo-600 bg-indigo-50' : 'text-slate-500'
+          class="flex flex-col items-center py-1.5 rounded-xl text-[10px] font-bold transition ${state.staffTab === tab ? 'text-indigo-600 bg-indigo-50' : 'text-slate-500'
       }">
-          ${icon}<span class="mt-0.5">${label}</span>
+          ${icon}<span class="mt-0.5 truncate max-w-full">${label}</span>
         </button>
       `).join('')}
-      <button onclick="handleSignOut()" class="flex flex-col items-center py-1.5 rounded-xl text-[11px] font-bold text-rose-600">
-        ${ICONS.logout}<span class="mt-0.5">Sign Out</span>
+      <button onclick="handleSignOut()" class="flex flex-col items-center py-1.5 rounded-xl text-[10px] font-bold text-rose-600">
+        ${ICONS.logout}<span class="mt-0.5 truncate max-w-full">Sign Out</span>
       </button>
     </div>
   `;
 
+  if (state.staffTab === 'PLAYERS') {
+    const q = String(state.staffPlayersSearch || '').trim().toLowerCase();
+    const filter = state.staffPlayersFilter || 'ALL';
+    const pendingCount = allPlayers.filter(p => p.pendingOfflineCount > 0).length;
+    const filtered = allPlayers.filter(p => {
+      if (filter === 'OFFLINE_CREATED' && !p.isOfflineTemp) return false;
+      if (filter === 'PENDING' && !(p.pendingOfflineCount > 0)) return false;
+      if (!q) return true;
+      return (
+        String(p.name || '').toLowerCase().includes(q) ||
+        String(p.mobile || '').toLowerCase().includes(q) ||
+        String(p.id || '').toLowerCase().includes(q)
+      );
+    });
+
+    root.innerHTML = `
+      <div class="max-w-lg mx-auto space-y-4">
+        ${renderStaffOfflineBar()}
+
+        <div class="app-card rounded-3xl p-4 space-y-3">
+          <div class="flex items-center justify-between gap-2">
+            <div>
+              <h2 class="text-base font-black text-slate-900">Booth Players List</h2>
+              <p class="text-[11px] text-slate-500">Select any player or tap +1 Stamp directly offline.</p>
+            </div>
+            <button type="button" onclick="switchStaffTab('REGISTER')"
+              class="px-3 py-1.5 rounded-xl vr-gradient text-white text-xs font-extrabold whitespace-nowrap">
+              + New Player
+            </button>
+          </div>
+
+          <input id="staff-players-search" type="text" value="${escapeHtml(state.staffPlayersSearch)}"
+            oninput="state.staffPlayersSearch=this.value; render(); setTimeout(()=>{const el=document.getElementById('staff-players-search'); if(el){el.focus(); el.setSelectionRange(el.value.length, el.value.length);}},0);"
+            placeholder="Filter by name, phone number, or ID..."
+            class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:border-indigo-500 focus:bg-white" />
+
+          <div class="grid grid-cols-3 gap-1.5">
+            <button type="button" onclick="state.staffPlayersFilter='ALL'; render();"
+              class="py-1.5 px-2 rounded-xl text-[11px] font-extrabold border ${filter === 'ALL' ? 'bg-slate-900 text-white border-slate-900' : 'bg-slate-50 text-slate-600 border-slate-200'}">
+              All (${allPlayers.length})
+            </button>
+            <button type="button" onclick="state.staffPlayersFilter='OFFLINE_CREATED'; render();"
+              class="py-1.5 px-2 rounded-xl text-[11px] font-extrabold border ${filter === 'OFFLINE_CREATED' ? 'bg-amber-500 text-slate-950 border-amber-500' : 'bg-slate-50 text-slate-600 border-slate-200'}">
+              Offline (${offlineCreatedPlayers.length})
+            </button>
+            <button type="button" onclick="state.staffPlayersFilter='PENDING'; render();"
+              class="py-1.5 px-2 rounded-xl text-[11px] font-extrabold border ${filter === 'PENDING' ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-slate-50 text-slate-600 border-slate-200'}">
+              Queued (${pendingCount})
+            </button>
+          </div>
+
+          ${filtered.length === 0 ? `
+            <p class="text-xs text-slate-500 text-center py-6">
+              ${allPlayers.length === 0 ? 'No players cached yet. Tap Sync Cache online or register walk-in players.' : 'No players match your filter.'}
+            </p>
+          ` : `
+            <div class="space-y-2.5">
+              ${filtered.map(p => renderOfflinePlayerRow(p)).join('')}
+            </div>
+          `}
+        </div>
+      </div>
+    `;
+    return;
+  }
+
   if (state.staffTab === 'REGISTER') {
-    root.innerHTML = renderRegistrationForm(false);
+    root.innerHTML = `
+      <div class="max-w-lg mx-auto space-y-4">
+        ${renderStaffOfflineBar()}
+        ${renderRegistrationForm(false)}
+        ${offlineCreatedPlayers.length > 0 ? `
+          <div class="app-card rounded-3xl p-4 space-y-3 border border-amber-200 bg-amber-50/30">
+            <div class="flex items-center justify-between gap-2">
+              <div>
+                <h3 class="text-sm font-black text-slate-900">Offline Created Players (${offlineCreatedPlayers.length})</h3>
+                <p class="text-[11px] text-slate-500">Tap +1 Stamp anytime while they play, or keep registering more.</p>
+              </div>
+              <button type="button" onclick="switchStaffTab('PLAYERS')" class="text-xs font-extrabold text-indigo-600 whitespace-nowrap">View All</button>
+            </div>
+            <div class="space-y-2">
+              ${offlineCreatedPlayers.map(p => renderOfflinePlayerRow(p)).join('')}
+            </div>
+          </div>
+        ` : ''}
+      </div>
+    `;
     return;
   }
 
@@ -4162,10 +4338,25 @@ function renderStaffPortal(root, nav, badge, subtitle) {
           </div>
         </div>
       ` : `
-        <div class="app-card rounded-3xl p-8 text-center text-slate-500">
-          <p class="text-sm font-bold text-slate-800">Ready to Scan</p>
-          <p class="text-xs mt-1">Scan a player's QR code or enter their Member ID / Mobile number above.</p>
-        </div>
+        ${offlineCreatedPlayers.length > 0 ? `
+          <div class="app-card rounded-3xl p-4 space-y-3 border border-amber-200 bg-amber-50/30">
+            <div class="flex items-center justify-between gap-2">
+              <div>
+                <h3 class="text-sm font-black text-slate-900">Offline Created Players (${offlineCreatedPlayers.length})</h3>
+                <p class="text-[11px] text-slate-500">Tap +1 Stamp directly when their turn finishes.</p>
+              </div>
+              <button type="button" onclick="switchStaffTab('PLAYERS')" class="text-xs font-extrabold text-indigo-600 whitespace-nowrap">All Players</button>
+            </div>
+            <div class="space-y-2">
+              ${offlineCreatedPlayers.slice(0, 6).map(p => renderOfflinePlayerRow(p)).join('')}
+            </div>
+          </div>
+        ` : `
+          <div class="app-card rounded-3xl p-8 text-center text-slate-500">
+            <p class="text-sm font-bold text-slate-800">Ready to Scan</p>
+            <p class="text-xs mt-1">Scan a player's QR code, enter Member ID / Mobile above, or pick from the Players tab.</p>
+          </div>
+        `}
       `}
     </div>
   `;
