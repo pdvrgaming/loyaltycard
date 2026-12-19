@@ -2081,13 +2081,17 @@ async function executePaidPlayTransaction(custId, staff, nowIso, dayKey, txnId) 
 
     const shouldQualifyReferral = Boolean(referrer && referrerRef && !cust.referredByRewarded);
     const refHasCompletedCardWaiting = Boolean(referrer) && (referrer.stamps || 0) === 0 && (referrer.bankedFreePlays || 0) > 0;
-    const refHasCurrentRefStamp = Boolean(referrer) && getCurrentCardStampTypes(referrer).includes('ref');
-    const refStaleClaim = Boolean(referrer?.cycleRefClaimed) && (refHasCompletedCardWaiting || (!refHasCurrentRefStamp && (referrer.stamps || 0) > 0));
-    const refAlreadyClaimed = shouldQualifyReferral && Boolean(referrer.cycleRefClaimed) && !refStaleClaim;
-    const refPrevCount = shouldQualifyReferral ? (refStaleClaim ? 0 : Number(referrer.cycleRefCount || 0)) : 0;
+    const refCurrentStamps = Boolean(referrer) ? getCurrentCardStampTypes(referrer) : [];
+    const refStampsOnCard = refCurrentStamps.filter(t => t === 'ref').length;
+    const refStaleClaim = Boolean(referrer?.cycleRefClaimed) && (refHasCompletedCardWaiting || (refStampsOnCard === 0 && (referrer.stamps || 0) > 0));
+    const refPrevCount = shouldQualifyReferral
+      ? (refHasCompletedCardWaiting || refStaleClaim ? 0 : Math.min(3, Number(referrer.cycleRefCount || 0)))
+      : 0;
+    const refAlreadyClaimed = shouldQualifyReferral && !refHasCompletedCardWaiting && !refStaleClaim && (Boolean(referrer.cycleRefClaimed) || refPrevCount >= 3);
     const refNextCount = shouldQualifyReferral && !refAlreadyClaimed ? (refPrevCount + 1) : refPrevCount;
-    const grantBonusStamp = shouldQualifyReferral && !refAlreadyClaimed && refNextCount === 3;
-    const countedInCycle = shouldQualifyReferral && !refAlreadyClaimed && refNextCount <= 3;
+    // Every qualified referral (#1, #2, #3 per card) immediately earns +1 stamp (max 3 referral stamps per card)
+    const grantBonusStamp = shouldQualifyReferral && !refAlreadyClaimed && refNextCount <= 3;
+    const countedInCycle = grantBonusStamp;
     bonusGrantedToReferrer = grantBonusStamp;
 
     updatedCustomerSnapshot = {
@@ -2140,95 +2144,89 @@ async function executePaidPlayTransaction(custId, staff, nowIso, dayKey, txnId) 
     };
     tx.set(doc(db, 'transactions', txnId), createdMainTxn);
 
-    if (shouldQualifyReferral) {
-      const refEntryStatus = refAlreadyClaimed ? 'CYCLE_CAPPED' : 'QUALIFIED';
-      const updatedRefList = (referrer.referralsList || []).map(item =>
-        item.refereeId === cust.id
-          ? { ...item, status: refEntryStatus, qualifiedAt: nowIso }
-          : item
-      );
-      if (!updatedRefList.some(item => item.refereeId === cust.id)) {
-        updatedRefList.push({
-          refereeId: cust.id,
-          refereeName: cust.name,
-          status: refEntryStatus,
-          joinedAt: cust.joined,
-          qualifiedAt: nowIso
-        });
-      }
+      // Qualify referral when the referred player completes their 1st paid play;
+      // Grant +1 stamp immediately for each of up to 3 referrals per card (6 paid + 3 refer = 9).
+      if (shouldQualifyReferral) {
+        const refEntryStatus = refAlreadyClaimed ? 'CYCLE_CAPPED' : 'QUALIFIED';
+        const updatedRefList = (referrer.referralsList || []).map(item =>
+          item.refereeId === cust.id
+            ? { ...item, status: refEntryStatus, qualifiedAt: nowIso }
+            : item
+        );
+        if (!updatedRefList.some(item => item.refereeId === cust.id)) {
+          updatedRefList.push({
+            refereeId: cust.id,
+            refereeName: cust.name,
+            status: refEntryStatus,
+            joinedAt: cust.joined,
+            qualifiedAt: nowIso
+          });
+        }
 
-      const refPopups = [...(referrer.unreadPopups || [])];
-      let refNext = {
-        stamps: referrer.stamps || 0,
-        bankedFreePlays: referrer.bankedFreePlays || 0,
-        freeReady: Boolean(referrer.freeReady)
-      };
-      let nextRefCycleCount = refNextCount;
-      let nextRefCycleClaimed = refStaleClaim ? false : Boolean(referrer.cycleRefClaimed);
-      let nextRefHistory = [...(referrer.recentHistory || [])];
-
-      if (grantBonusStamp) {
-        const bonusTxnId = 'TXN-REF-' + Date.now() + '-' + Math.random().toString(36).slice(2, 5).toUpperCase();
-        refNext = applyStampsToAccount(referrer.stamps || 0, referrer.bankedFreePlays || 0, 1);
-        const refCompletedCard = (refNext.bankedFreePlays - (referrer.bankedFreePlays || 0)) > 0;
-
-        nextRefCycleCount = refCompletedCard ? 0 : 3;
-        nextRefCycleClaimed = refCompletedCard ? false : true;
-
-        refPopups.push({
-          id: 'POP-REF-' + Date.now(),
-          iconType: 'gift',
-          badge: '3/3 REFERRAL BONUS',
-          title: 'Free Stamp Received',
-          message: `Congratulations! You completed 3 referrals (${cust.name} was #3) and received 1 free stamp!${refCompletedCard ? ' Your 10th Free Play is ready and a new referral cycle has started!' : ' Complete this card to unlock another 3-referral bonus.'}`,
-          createdAt: nowIso
-        });
-
-        const refHistEntry = {
-          id: bonusTxnId,
-          type: 'REFERRAL_BONUS',
-          delta: '+1 Stamp (3/3 Referrals)',
-          stampsAfter: refNext.stamps,
-          staffId: 'SYSTEM',
-          staffName: '3-Referral Bonus',
-          time: nowIso,
-          note: `3rd referral: ${cust.name} (${cust.id})`
+        const refPopups = [...(referrer.unreadPopups || [])];
+        let refNext = {
+          stamps: referrer.stamps || 0,
+          bankedFreePlays: referrer.bankedFreePlays || 0,
+          freeReady: Boolean(referrer.freeReady)
         };
-        nextRefHistory = [refHistEntry, ...nextRefHistory].slice(0, 40);
+        let nextRefCycleCount = refHasCompletedCardWaiting || refStaleClaim ? 0 : refNextCount;
+        let nextRefCycleClaimed = refHasCompletedCardWaiting || refStaleClaim ? false : Boolean(referrer.cycleRefClaimed);
+        let nextRefHistory = [...(referrer.recentHistory || [])];
 
-        tx.set(doc(db, 'transactions', bonusTxnId), {
-          id: bonusTxnId,
-          customerId: referrer.id,
-          customerName: referrer.name,
-          type: 'REFERRAL_BONUS',
-          delta: '+1 Stamp (3/3 Referrals)',
-          stampChange: refNext.stamps - (referrer.stamps || 0),
-          bankedChange: refNext.bankedFreePlays - (referrer.bankedFreePlays || 0),
-          staffId: staff.staffId,
-          staffName: staff.displayName,
-          time: nowIso,
-          dayKey,
-          undone: false,
-          undoneBy: null,
-          undoReason: null,
-          qualifiedReferrerId: null,
-          note: `3/3 qualified via ${cust.name} (${cust.id})`
-        });
+        if (grantBonusStamp) {
+          const bonusTxnId = 'TXN-REF-' + Date.now() + '-' + Math.random().toString(36).slice(2, 5).toUpperCase();
+          refNext = applyStampsToAccount(referrer.stamps || 0, referrer.bankedFreePlays || 0, 1);
+          const refCompletedCard = (refNext.bankedFreePlays - (referrer.bankedFreePlays || 0)) > 0;
 
-        bonusInfo = ` ${referrer.name} (${referrer.id}) hit 3/3 referrals & got +1 Free Stamp!`;
-      } else if (!refAlreadyClaimed) {
-        refPopups.push({
-          id: 'POP-REFPROG-' + Date.now(),
-          iconType: 'bolt',
-          badge: `REFERRAL ${refNextCount}/3`,
-          title: `${cust.name} Played Their 1st Game`,
-          message: `Referral progress on this card: ${refNextCount}/3. Refer ${3 - refNextCount} more friend(s) to unlock +1 free stamp!`,
-          createdAt: nowIso
-        });
-        bonusInfo = ` ${referrer.name} (${referrer.id}) referral progress: ${refNextCount}/3.`;
-      } else {
-        bonusInfo = ` ${referrer.name} already claimed this card's 3-referral bonus (no extra stamp).`;
-      }
+          // If this referral stamp completed the 9-stamp card, open 3 fresh referral slots on the next card;
+          // once 3/3 referrals are used on the current card, cap further referral stamps until it completes.
+          nextRefCycleCount = refCompletedCard ? 0 : refNextCount;
+          nextRefCycleClaimed = refCompletedCard ? false : (refNextCount >= 3);
+
+          refPopups.push({
+            id: 'POP-REF-' + Date.now(),
+            iconType: 'gift',
+            badge: `REFERRAL STAMP (${refNextCount}/3)`,
+            title: '+1 Referral Stamp Received',
+            message: `${cust.name} completed their 1st paid VR play! You received +1 stamp (${refNextCount}/3 referrals used on this card).${refCompletedCard ? ' 9/9 stamps complete — Free VR Play unlocked & 3 new referral slots opened!' : refNextCount >= 3 ? ' Max 3 referrals reached for this card — finish remaining paid plays for Free Play.' : ` Refer ${3 - refNextCount} more friend(s) for more stamps on this card.`}`,
+            createdAt: nowIso
+          });
+
+          const refHistEntry = {
+            id: bonusTxnId,
+            type: 'REFERRAL_BONUS',
+            delta: '+1 Stamp (Referral)',
+            stampsAfter: refNext.stamps,
+            staffId: 'SYSTEM',
+            staffName: 'Referral Stamp',
+            time: nowIso,
+            note: `Referral ${refNextCount}/3: ${cust.name} (${cust.id})`
+          };
+          nextRefHistory = [refHistEntry, ...nextRefHistory].slice(0, 40);
+
+          tx.set(doc(db, 'transactions', bonusTxnId), {
+            id: bonusTxnId,
+            customerId: referrer.id,
+            customerName: referrer.name,
+            type: 'REFERRAL_BONUS',
+            delta: '+1 Stamp (Referral)',
+            stampChange: refNext.stamps - (referrer.stamps || 0),
+            bankedChange: refNext.bankedFreePlays - (referrer.bankedFreePlays || 0),
+            staffId: staff.staffId,
+            staffName: staff.displayName,
+            time: nowIso,
+            dayKey,
+            undone: false,
+            undoneBy: null,
+            undoReason: null,
+            qualifiedReferrerId: null,
+            note: `Referral ${refNextCount}/3 via ${cust.name} (${cust.id})`
+          });
+
+          bonusInfo = ` ${referrer.name} (${referrer.id}) got +1 Referral Stamp (${refNextCount}/3)!`;
+        } else {
+          bonusInfo = ` ${referrer.name} already used all 3 referrals on this card (no extra stamp).`;
+        }
 
       tx.update(referrerRef, {
         stamps: refNext.stamps,
@@ -2847,10 +2845,10 @@ window.confirmUndoTransaction = async (e, txnId) => {
         updatedAt: nowIso
       });
 
-      // If this paid play had qualified a referral, reverse its cycle count / bonus stamp cleanly
+      // If this paid play had qualified a referral, reverse its cycle count / referral stamp cleanly
       const reversedBonusStamp = Boolean(referrer && referrerRef && txn.qualifiedBonusGranted);
       if (referrer && referrerRef) {
-        const wasCounted = txn.qualifiedCountedInCycle !== false && (txn.qualifiedBonusGranted !== undefined ? txn.qualifiedCountedInCycle : true);
+        const wasCounted = txn.qualifiedCountedInCycle !== false && Boolean(txn.qualifiedBonusGranted || txn.qualifiedCountedInCycle);
         const refRev = reversedBonusStamp
           ? applyStampsToAccount(referrer.stamps || 0, referrer.bankedFreePlays || 0, -1)
           : {
@@ -2859,12 +2857,30 @@ window.confirmUndoTransaction = async (e, txnId) => {
             freeReady: Boolean(referrer.freeReady)
           };
         const revList = (referrer.referralsList || []).filter(item => item.refereeId !== cust.id);
-        const revCycleCount = reversedBonusStamp
-          ? 2
+        const revHistAfter = reversedBonusStamp
+          ? [{
+            id: voidTxnId + '-REF',
+            type: 'VOID',
+            delta: 'Referral Bonus Reversed',
+            stampsAfter: refRev.stamps,
+            staffId: staff.staffId,
+            staffName: staff.displayName,
+            time: nowIso,
+            note: reason
+          }, ...(referrer.recentHistory || [])].slice(0, 40)
+          : (referrer.recentHistory || []);
+        const rolledBackCompletedCard = reversedBonusStamp && refRev.bankedFreePlays < (referrer.bankedFreePlays || 0);
+        const revCycleCount = rolledBackCompletedCard
+          ? Math.min(2, getCurrentCardStampTypes({
+            ...referrer,
+            stamps: refRev.stamps,
+            bankedFreePlays: refRev.bankedFreePlays,
+            recentHistory: revHistAfter
+          }).filter(t => t === 'ref').length)
           : wasCounted
             ? Math.max(0, Number(referrer.cycleRefCount || 0) - 1)
             : Number(referrer.cycleRefCount || 0);
-        const revCycleClaimed = reversedBonusStamp ? false : Boolean(referrer.cycleRefClaimed);
+        const revCycleClaimed = revCycleCount >= 3;
 
         tx.update(referrerRef, {
           stamps: refRev.stamps,
@@ -2874,18 +2890,7 @@ window.confirmUndoTransaction = async (e, txnId) => {
           cycleRefCount: revCycleCount,
           cycleRefClaimed: revCycleClaimed,
           referralsList: revList,
-          recentHistory: reversedBonusStamp
-            ? [{
-              id: voidTxnId + '-REF',
-              type: 'VOID',
-              delta: 'Referral Bonus Reversed',
-              stampsAfter: refRev.stamps,
-              staffId: staff.staffId,
-              staffName: staff.displayName,
-              time: nowIso,
-              note: reason
-            }, ...(referrer.recentHistory || [])].slice(0, 40)
-            : (referrer.recentHistory || []),
+          recentHistory: revHistAfter,
           updatedAt: nowIso
         });
         tx.set(doc(db, 'customers', referrer.id, 'pendingReferrals', cust.id), {
@@ -3857,13 +3862,24 @@ function getEffectiveCycleStatus(cust, stampTypes) {
   const stamps = cust.stamps || 0;
   const showAllNine = banked > 0 && stamps === 0;
   const types = stampTypes || getCurrentCardStampTypes(cust);
-  const hasRefOnCard = types.includes('ref');
+  const refStampsOnCard = types.filter(t => t === 'ref').length;
+  const rawCount = Number(cust.cycleRefCount || 0);
   const rawClaimed = Boolean(cust.cycleRefClaimed);
-  // Once an old card is completed (9/9) or a new card starts without its own referral stamp,
-  // reset display back to the 3-friend referral prompt.
-  const cycleClaimed = rawClaimed && !showAllNine && hasRefOnCard;
-  const cycleCount = cycleClaimed ? 3 : (showAllNine && rawClaimed ? 0 : Number(cust.cycleRefCount || 0));
-  return { cycleClaimed, cycleCount };
+
+  if (showAllNine) {
+    return {
+      cycleClaimed: refStampsOnCard >= 3,
+      cycleCount: Math.min(3, refStampsOnCard)
+    };
+  }
+  if (rawClaimed && refStampsOnCard === 0) {
+    return { cycleClaimed: false, cycleCount: 0 };
+  }
+  const cycleCount = Math.min(3, Math.max(refStampsOnCard, rawCount));
+  return {
+    cycleClaimed: rawClaimed || cycleCount >= 3,
+    cycleCount
+  };
 }
 
 function renderLoyaltyCard(cust) {
@@ -4017,15 +4033,17 @@ function renderLoyaltyCard(cust) {
 
           <div class="rounded-2xl p-3 border ${cycleClaimed ? 'bg-emerald-50/90 border-emerald-200' : 'bg-white/75 border-[#E2D6BE]'}">
             <div class="flex items-center justify-between gap-2">
-              <span class="text-[11px] font-extrabold uppercase ${cycleClaimed ? 'text-emerald-800' : 'text-[#6F6249]'}">3-Friend Referral Bonus</span>
+              <span class="text-[11px] font-extrabold uppercase ${cycleClaimed ? 'text-emerald-800' : 'text-[#6F6249]'}">Referral Stamps (1 Each • Max 3)</span>
               <span class="px-2.5 py-0.5 rounded-full bg-white text-[10px] font-extrabold border ${cycleClaimed ? 'text-emerald-700 border-emerald-200' : 'text-[#6F6249] border-[#D8C9AA]'}">
-                ${cycleClaimed ? '1/1 CLAIMED' : `${cycleCount} / 3 PLAYED`}
+                ${showAllNine ? `${cycleCount}/3 USED` : (cycleClaimed ? '3/3 MAXED' : `${cycleCount} / 3 USED`)}
               </span>
             </div>
             <p class="text-[11px] text-slate-600 mt-1 leading-relaxed">
-              ${cycleClaimed
-      ? 'Bonus stamp earned on this card! Complete your 9 stamps to unlock another 3-friend referral bonus.'
-      : `Refer ${3 - cycleCount} more friend(s) who complete 1 paid play to earn +1 bonus stamp.`}
+              ${showAllNine
+      ? 'Card complete! Your next card can earn up to 3 new referral stamps (6 paid + 3 refer = Free).'
+      : cycleClaimed
+        ? 'All 3 referral stamps earned on this card! Finish remaining paid plays to unlock Free Play & start 3 new referrals.'
+        : `Refer ${3 - cycleCount} more friend(s) — earn +1 stamp for each friend's 1st paid play (6 paid + 3 refer = Free).`}
             </p>
           </div>
         </div>
@@ -4064,7 +4082,7 @@ function renderLoyaltyCard(cust) {
           <span class="w-8 h-8 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center">${ICONS.share}</span>
           <div>
             <p class="text-xs font-black text-slate-900 leading-snug">Invite on WhatsApp</p>
-            <p class="text-[11px] text-slate-500 mt-0.5">Earn 3-friend bonus</p>
+            <p class="text-[11px] text-slate-500 mt-0.5">Earn +1 stamp per friend</p>
           </div>
         </button>
         <button onclick="nativeShareInvite('${escapeHtml(escapeJsArg(cust.id))}')"
@@ -4189,7 +4207,7 @@ function renderRegistrationForm(isSelfRegister) {
         <label class="text-xs font-bold text-indigo-700 block mb-1">Friend's Member ID (Optional)</label>
         <input id="reg-ref" type="text" value="${escapeHtml(state.regRefCode || 'PDVR-')}" oninput="formatLoyaltyInput(this)" placeholder="PDVR-1001"
           class="w-full bg-slate-50 border border-slate-300 rounded-xl px-4 py-3 text-sm font-mono font-bold focus:outline-none focus:border-indigo-500 focus:bg-white" />
-        <p class="text-[11px] text-slate-500 mt-1">Counts toward your friend's 3-referral bonus after your first paid VR play.</p>
+        <p class="text-[11px] text-slate-500 mt-1">Gives your friend +1 stamp after your first paid VR play (max 3 per card).</p>
       </div>
 
       <button type="submit" ${state.busy ? 'disabled' : ''} class="w-full py-3.5 rounded-2xl vr-gradient text-white font-black text-sm shadow-md">
@@ -4454,14 +4472,14 @@ function renderCustomerPortal(root, nav, badge, subtitle) {
       <div class="max-w-md mx-auto space-y-4">
         <div class="app-card rounded-3xl p-5 space-y-3">
           <div class="flex items-center justify-between">
-            <h2 class="text-base font-black text-slate-900">3-Friend Referral Bonus</h2>
+            <h2 class="text-base font-black text-slate-900">Referral Stamp Rewards</h2>
             <span class="px-2.5 py-1 rounded-full border text-xs font-extrabold ${cycleClaimed ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-indigo-50 text-indigo-700 border-indigo-200'
       }">
-              ${cycleClaimed ? 'Bonus Claimed (3/3)' : `${cycleCount} / 3 This Card`}
+              ${cycleClaimed ? 'Max Used (3/3)' : `${cycleCount} / 3 This Card`}
             </span>
           </div>
           <p class="text-xs text-slate-600 leading-relaxed">
-            Share your link or Member ID (<strong>${escapeHtml(cust.id)}</strong>). When <strong>3 friends</strong> register and each complete their <strong>first paid VR play</strong>, you get <strong>+1 extra free stamp</strong> (1 bonus per card). Complete your current card to refer 3 more friends!
+            Share your link or Member ID (<strong>${escapeHtml(cust.id)}</strong>). Earn <strong>+1 stamp</strong> for each friend who joins and completes their <strong>1st paid VR play</strong> — up to <strong>3 referral stamps per card</strong> (6 paid plays + 3 referral stamps = 10th VR play FREE!).
           </p>
           <div class="grid grid-cols-2 gap-2.5 pt-1">
             <button onclick="shareWhatsApp('${escapeHtml(escapeJsArg(cust.id))}')"
