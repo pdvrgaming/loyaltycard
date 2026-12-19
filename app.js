@@ -604,7 +604,7 @@ if ('serviceWorker' in navigator) {
     }
   });
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('./sw.js?v=14', { updateViaCache: 'none' }).then(reg => {
+    navigator.serviceWorker.register('./sw.js?v=15', { updateViaCache: 'none' }).then(reg => {
       reg.update().catch(() => { });
     }).catch(() => { });
   });
@@ -2046,17 +2046,108 @@ async function executePaidPlayTransaction(custId, staff, nowIso, dayKey, txnId) 
       if (refSnap.exists()) referrer = refSnap.data();
     }
 
-    const nextCounters = applyStampsToAccount(cust.stamps || 0, cust.bankedFreePlays || 0, 1);
-    const stampChange = nextCounters.stamps - (cust.stamps || 0);
-    const bankedChange = nextCounters.bankedFreePlays - (cust.bankedFreePlays || 0);
+    const custCurrentStamps = getCurrentCardStampTypes(cust);
+    const custPaidOnCardBefore = custCurrentStamps.filter(t => t === 'paid').length;
+    const paidCounters = applyStampsToAccount(cust.stamps || 0, cust.bankedFreePlays || 0, 1);
+    const paidStampChange = paidCounters.stamps - (cust.stamps || 0);
+    const paidBankedChange = paidCounters.bankedFreePlays - (cust.bankedFreePlays || 0);
 
     const prevCustCycleCount = Number(cust.cycleRefCount || 0);
     const prevCustCycleClaimed = Boolean(cust.cycleRefClaimed);
-    const nextCustCycleCount = bankedChange > 0 ? 0 : prevCustCycleCount;
-    const nextCustCycleClaimed = bankedChange > 0 ? false : prevCustCycleClaimed;
+    let nextCustCycleCount = paidBankedChange > 0 ? 0 : prevCustCycleCount;
+    let nextCustCycleClaimed = paidBankedChange > 0 ? false : prevCustCycleClaimed;
 
+    const paidHistEntry = {
+      id: txnId,
+      type: 'PAID_PLAY',
+      delta: paidBankedChange > 0 ? '+1 Stamp (Free Play Unlocked)' : '+1 Stamp',
+      stampsAfter: paidCounters.stamps,
+      staffId: staff.staffId,
+      staffName: staff.displayName,
+      time: nowIso,
+      note: ''
+    };
+
+    // Release any ON_HOLD referral stamps once this customer earns a Paid stamp on their card
+    let finalCustCounters = { ...paidCounters };
+    const custReferralsList = [...(cust.referralsList || [])];
+    const onHoldRefs = custReferralsList.filter(r => r.status === 'ON_HOLD');
+    const releasedRefHistEntries = [];
+    const releasedNames = [];
+    let releasedCount = 0;
+
+    if (onHoldRefs.length > 0 && ((cust.paidPlays || 0) === 0 || custPaidOnCardBefore === 0 || paidBankedChange > 0)) {
+      const slotsAvailable = Math.max(0, 3 - (nextCustCycleClaimed ? 3 : nextCustCycleCount));
+      let releasedInBatch = 0;
+      for (const rel of onHoldRefs) {
+        if (releasedInBatch >= slotsAvailable) {
+          rel.status = 'CYCLE_CAPPED';
+          continue;
+        }
+        releasedInBatch += 1;
+        releasedCount += 1;
+        finalCustCounters = applyStampsToAccount(finalCustCounters.stamps, finalCustCounters.bankedFreePlays, 1);
+        const cardCompletedOnRel = finalCustCounters.stamps === 0 && finalCustCounters.bankedFreePlays > paidCounters.bankedFreePlays;
+        const slotIndex = nextCustCycleCount + 1;
+        const relTxnId = 'TXN-REL-' + Date.now() + '-' + Math.random().toString(36).slice(2, 5).toUpperCase();
+
+        rel.status = 'QUALIFIED';
+        rel.qualifiedAt = rel.qualifiedAt || nowIso;
+        rel.releasedAt = nowIso;
+        releasedNames.push(rel.refereeName || rel.refereeId);
+
+        if (cardCompletedOnRel) {
+          nextCustCycleCount = 0;
+          nextCustCycleClaimed = false;
+        } else {
+          nextCustCycleCount = slotIndex;
+          nextCustCycleClaimed = slotIndex >= 3;
+        }
+
+        releasedRefHistEntries.push({
+          id: relTxnId,
+          type: 'REFERRAL_BONUS',
+          delta: '+1 Stamp (Held Referral)',
+          stampsAfter: finalCustCounters.stamps,
+          staffId: 'SYSTEM',
+          staffName: 'Held Referral Released',
+          time: nowIso,
+          note: `Held referral unlocked via ${rel.refereeName} (${rel.refereeId}) | by ${txnId}`
+        });
+
+        tx.set(doc(db, 'transactions', relTxnId), {
+          id: relTxnId,
+          customerId: cust.id,
+          customerName: cust.name,
+          type: 'REFERRAL_BONUS',
+          delta: '+1 Stamp (Held Referral)',
+          stampChange: 1,
+          bankedChange: cardCompletedOnRel ? 1 : 0,
+          staffId: staff.staffId,
+          staffName: staff.displayName,
+          time: nowIso,
+          dayKey,
+          undone: false,
+          undoneBy: null,
+          undoReason: null,
+          qualifiedReferrerId: null,
+          note: `Held referral ${slotIndex}/3 via ${rel.refereeName} (${rel.refereeId}) | by ${txnId}`
+        });
+      }
+    }
+
+    const totalCustBankedGain = finalCustCounters.bankedFreePlays - (cust.bankedFreePlays || 0);
     const customerPopups = [...(cust.unreadPopups || [])];
-    if (bankedChange > 0) {
+    if (releasedCount > 0) {
+      customerPopups.push({
+        id: 'POP-REL-' + Date.now(),
+        iconType: 'gift',
+        badge: 'PAID + HELD REFERRAL UNLOCKED',
+        title: `+1 Paid & +${releasedCount} Referral Stamp${releasedCount > 1 ? 's' : ''}`,
+        message: `Your 1st paid VR play unlocked ${releasedCount} held referral stamp(s) from ${releasedNames.join(', ')}! Current card: ${finalCustCounters.stamps}/9.${totalCustBankedGain > 0 ? ' Free VR Play READY!' : ''}`,
+        createdAt: nowIso
+      });
+    } else if (totalCustBankedGain > 0) {
       customerPopups.push({
         id: 'POP-' + Date.now(),
         iconType: 'gift',
@@ -2070,48 +2161,47 @@ async function executePaidPlayTransaction(custId, staff, nowIso, dayKey, txnId) 
         id: 'POP-' + Date.now(),
         iconType: 'bolt',
         badge: 'STAMP ADDED',
-        title: `+1 Stamp (${nextCounters.stamps}/9)`,
-        message: `Paid play recorded. ${9 - nextCounters.stamps} more stamp(s) until your next FREE VR play.`,
+        title: `+1 Stamp (${finalCustCounters.stamps}/9)`,
+        message: `Paid play recorded. ${9 - finalCustCounters.stamps} more stamp(s) until your next FREE VR play.`,
         createdAt: nowIso
       });
     }
-
-    const histEntry = {
-      id: txnId,
-      type: 'PAID_PLAY',
-      delta: bankedChange > 0 ? '+1 Stamp (Free Play Unlocked)' : '+1 Stamp',
-      stampsAfter: nextCounters.stamps,
-      staffId: staff.staffId,
-      staffName: staff.displayName,
-      time: nowIso,
-      note: ''
-    };
 
     const shouldQualifyReferral = Boolean(referrer && referrerRef && !cust.referredByRewarded);
     const refHasCompletedCardWaiting = Boolean(referrer) && (referrer.stamps || 0) === 0 && (referrer.bankedFreePlays || 0) > 0;
     const refCurrentStamps = Boolean(referrer) ? getCurrentCardStampTypes(referrer) : [];
     const refStampsOnCard = refCurrentStamps.filter(t => t === 'ref').length;
+    const refPaidStampsOnCard = refCurrentStamps.filter(t => t === 'paid').length;
     const refStaleClaim = Boolean(referrer?.cycleRefClaimed) && (refHasCompletedCardWaiting || refStampsOnCard === 0);
     const refPrevCount = shouldQualifyReferral
       ? (refHasCompletedCardWaiting || refStaleClaim ? 0 : Math.min(3, Number(referrer.cycleRefCount || 0)))
       : 0;
-    const refAlreadyClaimed = shouldQualifyReferral && !refHasCompletedCardWaiting && !refStaleClaim && (Boolean(referrer.cycleRefClaimed) || refPrevCount >= 3);
-    const refNextCount = shouldQualifyReferral && !refAlreadyClaimed ? (refPrevCount + 1) : refPrevCount;
-    // Every qualified referral (#1, #2, #3 per card) immediately earns +1 stamp (max 3 referral stamps per card)
-    const grantBonusStamp = shouldQualifyReferral && !refAlreadyClaimed && refNextCount <= 3;
+    const refOnHoldCount = shouldQualifyReferral
+      ? (referrer.referralsList || []).filter(r => r.status === 'ON_HOLD').length
+      : 0;
+    const refEffectiveUsed = refPrevCount + refOnHoldCount;
+    const refAlreadyClaimed = shouldQualifyReferral && !refHasCompletedCardWaiting && !refStaleClaim && (Boolean(referrer.cycleRefClaimed) || refEffectiveUsed >= 3);
+    // Referrer must have at least 1 Paid stamp on their active card before receiving a referral stamp immediately;
+    // otherwise hold this referral stamp in ON_HOLD until the referrer completes their 1st paid stamp!
+    const refHasAtLeastOnePaidStamp = Boolean(referrer) && (referrer.paidPlays || 0) >= 1 && !refHasCompletedCardWaiting && refPaidStampsOnCard >= 1;
+    const holdForFirstPaidPlay = shouldQualifyReferral && !refAlreadyClaimed && !refHasAtLeastOnePaidStamp;
+    const refNextCount = shouldQualifyReferral && !refAlreadyClaimed && !holdForFirstPaidPlay ? (refPrevCount + 1) : refPrevCount;
+    const grantBonusStamp = shouldQualifyReferral && !refAlreadyClaimed && !holdForFirstPaidPlay && refNextCount <= 3;
     const countedInCycle = grantBonusStamp;
     bonusGrantedToReferrer = grantBonusStamp;
 
     updatedCustomerSnapshot = {
       ...cust,
-      stamps: nextCounters.stamps,
-      bankedFreePlays: nextCounters.bankedFreePlays,
-      freeReady: nextCounters.freeReady,
+      stamps: finalCustCounters.stamps,
+      bankedFreePlays: finalCustCounters.bankedFreePlays,
+      freeReady: finalCustCounters.freeReady,
       paidPlays: (cust.paidPlays || 0) + 1,
       referredByRewarded: cust.referredByRewarded || shouldQualifyReferral,
+      qualifiedReferrals: (cust.qualifiedReferrals || 0) + releasedCount,
       cycleRefCount: nextCustCycleCount,
       cycleRefClaimed: nextCustCycleClaimed,
-      recentHistory: [histEntry, ...(cust.recentHistory || [])].slice(0, 40),
+      referralsList: custReferralsList,
+      recentHistory: [...releasedRefHistEntries.slice().reverse(), paidHistEntry, ...(cust.recentHistory || [])].slice(0, 40),
       unreadPopups: customerPopups.slice(-20),
       updatedAt: nowIso
     };
@@ -2122,8 +2212,10 @@ async function executePaidPlayTransaction(custId, staff, nowIso, dayKey, txnId) 
       freeReady: updatedCustomerSnapshot.freeReady,
       paidPlays: updatedCustomerSnapshot.paidPlays,
       referredByRewarded: updatedCustomerSnapshot.referredByRewarded,
+      qualifiedReferrals: updatedCustomerSnapshot.qualifiedReferrals,
       cycleRefCount: nextCustCycleCount,
       cycleRefClaimed: nextCustCycleClaimed,
+      referralsList: updatedCustomerSnapshot.referralsList,
       recentHistory: updatedCustomerSnapshot.recentHistory,
       unreadPopups: updatedCustomerSnapshot.unreadPopups,
       updatedAt: nowIso
@@ -2135,8 +2227,8 @@ async function executePaidPlayTransaction(custId, staff, nowIso, dayKey, txnId) 
       customerName: cust.name,
       type: 'PAID_PLAY',
       delta: '+1 Stamp',
-      stampChange,
-      bankedChange,
+      stampChange: paidStampChange,
+      bankedChange: paidBankedChange,
       staffId: staff.staffId,
       staffName: staff.displayName,
       time: nowIso,
@@ -2148,14 +2240,20 @@ async function executePaidPlayTransaction(custId, staff, nowIso, dayKey, txnId) 
       qualifiedBonusGranted: grantBonusStamp,
       qualifiedCountedInCycle: countedInCycle,
       prevCycleRefCount: prevCustCycleCount,
-      prevCycleRefClaimed: prevCustCycleClaimed
+      prevCycleRefClaimed: prevCustCycleClaimed,
+      note: releasedCount > 0 ? `Released ${releasedCount} held referral(s)` : ''
     };
     tx.set(doc(db, 'transactions', txnId), createdMainTxn);
 
+    if (releasedCount > 0) {
+      bonusInfo += ` Unlocked ${releasedCount} held referral stamp(s) (${releasedNames.join(', ')})!`;
+    }
+
       // Qualify referral when the referred player completes their 1st paid play;
-      // Grant +1 stamp immediately for each of up to 3 referrals per card (6 paid + 3 refer = 9).
+      // Grant +1 stamp immediately for each of up to 3 referrals per card ONCE referrer has >=1 Paid stamp,
+      // otherwise put on ON_HOLD until referrer completes their 1st paid game.
       if (shouldQualifyReferral) {
-        const refEntryStatus = refAlreadyClaimed ? 'CYCLE_CAPPED' : 'QUALIFIED';
+        const refEntryStatus = refAlreadyClaimed ? 'CYCLE_CAPPED' : (holdForFirstPaidPlay ? 'ON_HOLD' : 'QUALIFIED');
         const updatedRefList = (referrer.referralsList || []).map(item =>
           item.refereeId === cust.id
             ? { ...item, status: refEntryStatus, qualifiedAt: nowIso }
@@ -2186,8 +2284,6 @@ async function executePaidPlayTransaction(custId, staff, nowIso, dayKey, txnId) 
           refNext = applyStampsToAccount(referrer.stamps || 0, referrer.bankedFreePlays || 0, 1);
           const refCompletedCard = (refNext.bankedFreePlays - (referrer.bankedFreePlays || 0)) > 0;
 
-          // If this referral stamp completed the 9-stamp card, open 3 fresh referral slots on the next card;
-          // once 3/3 referrals are used on the current card, cap further referral stamps until it completes.
           nextRefCycleCount = refCompletedCard ? 0 : refNextCount;
           nextRefCycleClaimed = refCompletedCard ? false : (refNextCount >= 3);
 
@@ -2231,9 +2327,19 @@ async function executePaidPlayTransaction(custId, staff, nowIso, dayKey, txnId) 
             note: `Referral ${refNextCount}/3 via ${cust.name} (${cust.id})`
           });
 
-          bonusInfo = ` ${referrer.name} (${referrer.id}) got +1 Referral Stamp (${refNextCount}/3)!`;
+          bonusInfo += ` ${referrer.name} (${referrer.id}) got +1 Referral Stamp (${refNextCount}/3)!`;
+        } else if (holdForFirstPaidPlay) {
+          refPopups.push({
+            id: 'POP-REFHOLD-' + Date.now(),
+            iconType: 'bolt',
+            badge: 'REFERRAL ON HOLD',
+            title: `${cust.name} Played! Stamp Held`,
+            message: `${cust.name} finished their 1st paid play. Complete your 1st Paid VR game to automatically unlock this held referral stamp!`,
+            createdAt: nowIso
+          });
+          bonusInfo += ` ${referrer.name} (${referrer.id}) referral ON HOLD until ${referrer.name} plays 1st paid game.`;
         } else {
-          bonusInfo = ` ${referrer.name} already used all 3 referrals on this card (no extra stamp).`;
+          bonusInfo += ` ${referrer.name} already used all 3 referrals on this card (no extra stamp).`;
         }
 
       const refUpdatedFields = {
@@ -2253,11 +2359,12 @@ async function executePaidPlayTransaction(custId, staff, nowIso, dayKey, txnId) 
       tx.delete(doc(db, 'customers', referrer.id, 'pendingReferrals', cust.id));
     }
 
+    const totalRefDeltaStats = releasedCount + (grantBonusStamp ? 1 : 0);
     tx.set(doc(db, 'stats', 'summary'), {
       totalMembers: increment(0),
       totalPaidPlays: increment(1),
       totalFreeRedeemed: increment(0),
-      totalReferralBonuses: increment(grantBonusStamp ? 1 : 0),
+      totalReferralBonuses: increment(totalRefDeltaStats),
       updatedAt: nowIso
     }, { merge: true });
 
@@ -2266,7 +2373,7 @@ async function executePaidPlayTransaction(custId, staff, nowIso, dayKey, txnId) 
       newSignups: increment(0),
       paidPlays: increment(1),
       freeRedeemed: increment(0),
-      referralBonuses: increment(grantBonusStamp ? 1 : 0),
+      referralBonuses: increment(totalRefDeltaStats),
       updatedAt: nowIso
     }, { merge: true });
   });
@@ -2827,10 +2934,40 @@ window.confirmUndoTransaction = async (e, txnId) => {
       let nextCounters = { stamps: cust.stamps || 0, bankedFreePlays: cust.bankedFreePlays || 0, freeReady: Boolean(cust.freeReady) };
       let nextPaidPlays = cust.paidPlays || 0;
       let nextFreeRedeemed = cust.freeRedeemed || 0;
+      let releasedBackToHoldCount = 0;
+      let updatedOwnReferralsList = cust.referralsList || [];
+      let updatedOwnQualifiedRefs = cust.qualifiedReferrals || 0;
+      const releasedReversalVoids = [];
 
       if (txn.type === 'PAID_PLAY') {
-        nextCounters = applyStampsToAccount(cust.stamps || 0, cust.bankedFreePlays || 0, -1);
+        const releasedForThisTxn = (cust.recentHistory || []).filter(
+          h => h.type === 'REFERRAL_BONUS' && String(h.note || '').includes(`| by ${txn.id}`)
+        );
+        releasedBackToHoldCount = releasedForThisTxn.length;
+        nextCounters = applyStampsToAccount(cust.stamps || 0, cust.bankedFreePlays || 0, -(1 + releasedBackToHoldCount));
         nextPaidPlays = Math.max(0, nextPaidPlays - 1);
+
+        if (releasedBackToHoldCount > 0) {
+          const releasedIds = new Set();
+          releasedForThisTxn.forEach(h => {
+            const m = String(h.note || '').match(/\((PDVR-\d+|OFFLINE-[A-Z0-9]+)\)/);
+            if (m) releasedIds.add(m[1]);
+            releasedReversalVoids.push({
+              id: voidTxnId + '-REL-' + releasedReversalVoids.length,
+              type: 'VOID',
+              delta: 'Referral Bonus Reversed',
+              stampsAfter: nextCounters.stamps,
+              staffId: staff.staffId,
+              staffName: staff.displayName,
+              time: nowIso,
+              note: reason
+            });
+          });
+          updatedOwnReferralsList = (cust.referralsList || []).map(item =>
+            releasedIds.has(item.refereeId) ? { ...item, status: 'ON_HOLD' } : item
+          );
+          updatedOwnQualifiedRefs = Math.max(0, updatedOwnQualifiedRefs - releasedBackToHoldCount);
+        }
       } else if (txn.type === 'FREE_REDEEMED') {
         const restoredBanked = (cust.bankedFreePlays || 0) + 1;
         nextCounters = { stamps: cust.stamps || 0, bankedFreePlays: restoredBanked, freeReady: restoredBanked > 0 };
@@ -2854,10 +2991,12 @@ window.confirmUndoTransaction = async (e, txnId) => {
         freeReady: nextCounters.freeReady,
         paidPlays: nextPaidPlays,
         freeRedeemed: nextFreeRedeemed,
+        qualifiedReferrals: updatedOwnQualifiedRefs,
+        referralsList: updatedOwnReferralsList,
         referredByRewarded: txn.qualifiedReferrerId ? false : cust.referredByRewarded,
         cycleRefCount: txn.type === 'PAID_PLAY' && txn.prevCycleRefCount !== undefined ? txn.prevCycleRefCount : (cust.cycleRefCount || 0),
         cycleRefClaimed: txn.type === 'PAID_PLAY' && txn.prevCycleRefClaimed !== undefined ? txn.prevCycleRefClaimed : Boolean(cust.cycleRefClaimed),
-        recentHistory: [voidHist, ...(cust.recentHistory || [])].slice(0, 40),
+        recentHistory: [...releasedReversalVoids, voidHist, ...(cust.recentHistory || [])].slice(0, 40),
         updatedAt: nowIso
       });
 
@@ -2945,11 +3084,12 @@ window.confirmUndoTransaction = async (e, txnId) => {
 
       const txnDay = txn.dayKey || getDayKey();
       if (txn.type === 'PAID_PLAY') {
+        const totalRefUndo = (reversedBonusStamp ? 1 : 0) + releasedBackToHoldCount;
         tx.set(doc(db, 'stats', 'summary'), {
           totalMembers: increment(0),
           totalPaidPlays: increment(-1),
           totalFreeRedeemed: increment(0),
-          totalReferralBonuses: increment(reversedBonusStamp ? -1 : 0),
+          totalReferralBonuses: increment(-totalRefUndo),
           updatedAt: nowIso
         }, { merge: true });
         tx.set(doc(db, 'stats_daily', txnDay), {
@@ -2957,7 +3097,7 @@ window.confirmUndoTransaction = async (e, txnId) => {
           newSignups: increment(0),
           paidPlays: increment(-1),
           freeRedeemed: increment(0),
-          referralBonuses: increment(reversedBonusStamp ? -1 : 0),
+          referralBonuses: increment(-totalRefUndo),
           updatedAt: nowIso
         }, { merge: true });
       } else if (txn.type === 'FREE_REDEEMED') {
@@ -3570,7 +3710,7 @@ window.viewCustomerDetailAdmin = async (memberId) => {
           ${refs.length === 0 ? '<p class="text-xs text-slate-400">No referrals yet.</p>' : refs.map(r => `
             <div class="flex justify-between items-center text-xs bg-slate-50 p-2.5 rounded-xl border border-slate-200">
               <span class="font-bold text-slate-800">${escapeHtml(r.refereeName)} (${escapeHtml(r.refereeId)})</span>
-              <span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold ${r.status === 'QUALIFIED' ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'}">${escapeHtml(r.status)}</span>
+              <span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold ${r.status === 'QUALIFIED' ? 'bg-emerald-100 text-emerald-700' : r.status === 'ON_HOLD' ? 'bg-amber-200 text-amber-950' : 'bg-amber-100 text-amber-700'}">${r.status === 'ON_HOLD' ? 'ON HOLD (1ST PAID)' : escapeHtml(r.status)}</span>
             </div>
           `).join('')}
         </div>
@@ -3942,6 +4082,7 @@ function renderLoyaltyCard(cust) {
   renderRealQR(`qr-pass-${cust.id}`, directPassUrl, 86);
 
   const hasSwitch = state.customerFamilyCards.length > 1;
+  const onHoldCount = (cust.referralsList || []).filter(r => r.status === 'ON_HOLD').length;
 
   return `
     <div class="max-w-md mx-auto space-y-3">
@@ -4048,19 +4189,21 @@ function renderLoyaltyCard(cust) {
             <div class="grid grid-cols-5 gap-2">${boxesHTML}</div>
           </div>
 
-          <div class="rounded-2xl p-3 border ${cycleClaimed ? 'bg-emerald-50/90 border-emerald-200' : 'bg-white/75 border-[#E2D6BE]'}">
+          <div class="rounded-2xl p-3 border ${onHoldCount > 0 ? 'bg-amber-50 border-amber-300' : (cycleClaimed ? 'bg-emerald-50/90 border-emerald-200' : 'bg-white/75 border-[#E2D6BE]')}">
             <div class="flex items-center justify-between gap-2">
-              <span class="text-[11px] font-extrabold uppercase ${cycleClaimed ? 'text-emerald-800' : 'text-[#6F6249]'}">Referral Stamps (1 Each • Max 3)</span>
-              <span class="px-2.5 py-0.5 rounded-full bg-white text-[10px] font-extrabold border ${cycleClaimed ? 'text-emerald-700 border-emerald-200' : 'text-[#6F6249] border-[#D8C9AA]'}">
-                ${showAllNine ? `${cycleCount}/3 USED` : (cycleClaimed ? '3/3 MAXED' : `${cycleCount} / 3 USED`)}
+              <span class="text-[11px] font-extrabold uppercase ${onHoldCount > 0 ? 'text-amber-900' : (cycleClaimed ? 'text-emerald-800' : 'text-[#6F6249]')}">Referral Stamps (1 Each • Max 3)</span>
+              <span class="px-2.5 py-0.5 rounded-full bg-white text-[10px] font-extrabold border ${onHoldCount > 0 ? 'text-amber-800 border-amber-300' : (cycleClaimed ? 'text-emerald-700 border-emerald-200' : 'text-[#6F6249] border-[#D8C9AA]')}">
+                ${onHoldCount > 0 ? `${onHoldCount} ON HOLD` : (showAllNine ? `${cycleCount}/3 USED` : (cycleClaimed ? '3/3 MAXED' : `${cycleCount} / 3 USED`))}
               </span>
             </div>
             <p class="text-[11px] text-slate-600 mt-1 leading-relaxed">
-              ${showAllNine
-      ? 'Card complete! Your next card can earn up to 3 new referral stamps (6 paid + 3 refer = Free).'
-      : cycleClaimed
-        ? 'All 3 referral stamps earned on this card! Finish remaining paid plays to unlock Free Play & start 3 new referrals.'
-        : `Refer ${3 - cycleCount} more friend(s) — earn +1 stamp for each friend's 1st paid play (6 paid + 3 refer = Free).`}
+              ${onHoldCount > 0
+      ? `${onHoldCount} referral stamp(s) are ON HOLD! Play 1 paid VR game on this card to unlock your Paid stamp + held Referral stamp(s).`
+      : showAllNine
+        ? 'Card complete! Your next card can earn up to 3 new referral stamps (6 paid + 3 refer = Free).'
+        : cycleClaimed
+          ? 'All 3 referral stamps earned on this card! Finish remaining paid plays to unlock Free Play & start 3 new referrals.'
+          : `Refer ${3 - cycleCount} more friend(s) — earn +1 stamp for each friend's 1st paid play after your 1st paid play (6 paid + 3 refer = Free).`}
             </p>
           </div>
         </div>
@@ -4496,7 +4639,7 @@ function renderCustomerPortal(root, nav, badge, subtitle) {
             </span>
           </div>
           <p class="text-xs text-slate-600 leading-relaxed">
-            Share your link or Member ID (<strong>${escapeHtml(cust.id)}</strong>). Earn <strong>+1 stamp</strong> for each friend who joins and completes their <strong>1st paid VR play</strong> — up to <strong>3 referral stamps per card</strong> (6 paid plays + 3 referral stamps = 10th VR play FREE!).
+            Share your link or Member ID (<strong>${escapeHtml(cust.id)}</strong>). Earn <strong>+1 stamp</strong> for each friend who joins and completes their <strong>1st paid VR play</strong> — up to <strong>3 referral stamps per card</strong> (requires at least <strong>1 paid play</strong> on your card first; otherwise held until your 1st paid game).
           </p>
           <div class="grid grid-cols-2 gap-2.5 pt-1">
             <button onclick="shareWhatsApp('${escapeHtml(escapeJsArg(cust.id))}')"
@@ -4522,11 +4665,13 @@ function renderCustomerPortal(root, nav, badge, subtitle) {
                   </div>
                   <span class="px-2.5 py-1 rounded-full text-[10px] font-extrabold ${r.status === 'QUALIFIED'
           ? 'bg-emerald-100 text-emerald-700'
-          : r.status === 'CYCLE_CAPPED'
-            ? 'bg-slate-200 text-slate-700'
-            : 'bg-amber-100 text-amber-700'
+          : r.status === 'ON_HOLD'
+            ? 'bg-amber-200 text-amber-950'
+            : r.status === 'CYCLE_CAPPED'
+              ? 'bg-slate-200 text-slate-700'
+              : 'bg-amber-100 text-amber-700'
         }">
-                    ${r.status === 'CYCLE_CAPPED' ? 'CARD CAP REACHED' : escapeHtml(r.status)}
+                    ${r.status === 'CYCLE_CAPPED' ? 'CARD CAP REACHED' : r.status === 'ON_HOLD' ? 'ON HOLD (PLAY 1ST PAID)' : escapeHtml(r.status)}
                   </span>
                 </div>
               `).join('')}
