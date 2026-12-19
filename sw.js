@@ -1,12 +1,12 @@
-const CACHE_NAME = 'pdvr-loyalty-v12';
-const CDN_CACHE_NAME = 'pdvr-cdn-v12';
+const CACHE_NAME = 'pdvr-loyalty-v14';
+const CDN_CACHE_NAME = 'pdvr-cdn-v14';
 
 const APP_SHELL = [
   './',
   './index.html',
   './staff.html',
   './admin.html',
-  './app.js?v=10',
+  './app.js?v=14',
   './offline-store.js',
   './firebase-config.js',
   './manifest.webmanifest',

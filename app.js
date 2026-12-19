@@ -604,7 +604,7 @@ if ('serviceWorker' in navigator) {
     }
   });
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('./sw.js?v=12', { updateViaCache: 'none' }).then(reg => {
+    navigator.serviceWorker.register('./sw.js?v=14', { updateViaCache: 'none' }).then(reg => {
       reg.update().catch(() => { });
     }).catch(() => { });
   });
@@ -1645,9 +1645,15 @@ window.submitAddFamilyMember = async (e) => {
 
   try {
     let referrerId = null;
-    if (refClean && refClean.startsWith('PDVR-')) {
-      const refCodeSnap = await readWithTimeout(trackedGetDoc(doc(db, 'referralCodes', refClean)), 3500);
-      if (refCodeSnap.exists()) referrerId = refClean;
+    if (refClean) {
+      if (refClean.startsWith('PDVR-')) {
+        const refCodeSnap = await readWithTimeout(trackedGetDoc(doc(db, 'referralCodes', refClean)), 3500);
+        if (refCodeSnap.exists()) referrerId = refClean;
+      }
+      if (!referrerId) {
+        showToast('error', 'Referrer Not Found', `No member found matching "${refClean}".`);
+        return;
+      }
     }
 
     const { createdId, createdCustomer } = await createCustomerAuthAndRecord({
@@ -2020,6 +2026,7 @@ function applyStampsToAccount(stamps, bankedFreePlays, deltaStamps) {
 
 async function executePaidPlayTransaction(custId, staff, nowIso, dayKey, txnId) {
   let updatedCustomerSnapshot = null;
+  let updatedReferrerSnapshot = null;
   let createdMainTxn = null;
   let bonusGrantedToReferrer = false;
   let bonusInfo = '';
@@ -2030,10 +2037,11 @@ async function executePaidPlayTransaction(custId, staff, nowIso, dayKey, txnId) 
     if (!custSnap.exists()) throw new Error('Customer record no longer exists.');
     const cust = custSnap.data();
 
+    const refIdNormalized = normalizeMemberOrMobile(cust.referredBy || '');
     let referrerRef = null;
     let referrer = null;
-    if (cust.referredBy && !cust.referredByRewarded) {
-      referrerRef = doc(db, 'customers', cust.referredBy);
+    if (refIdNormalized && refIdNormalized.startsWith('PDVR-') && refIdNormalized !== cust.id && !cust.referredByRewarded) {
+      referrerRef = doc(db, 'customers', refIdNormalized);
       const refSnap = await tx.get(referrerRef);
       if (refSnap.exists()) referrer = refSnap.data();
     }
@@ -2083,7 +2091,7 @@ async function executePaidPlayTransaction(custId, staff, nowIso, dayKey, txnId) 
     const refHasCompletedCardWaiting = Boolean(referrer) && (referrer.stamps || 0) === 0 && (referrer.bankedFreePlays || 0) > 0;
     const refCurrentStamps = Boolean(referrer) ? getCurrentCardStampTypes(referrer) : [];
     const refStampsOnCard = refCurrentStamps.filter(t => t === 'ref').length;
-    const refStaleClaim = Boolean(referrer?.cycleRefClaimed) && (refHasCompletedCardWaiting || (refStampsOnCard === 0 && (referrer.stamps || 0) > 0));
+    const refStaleClaim = Boolean(referrer?.cycleRefClaimed) && (refHasCompletedCardWaiting || refStampsOnCard === 0);
     const refPrevCount = shouldQualifyReferral
       ? (refHasCompletedCardWaiting || refStaleClaim ? 0 : Math.min(3, Number(referrer.cycleRefCount || 0)))
       : 0;
@@ -2228,7 +2236,7 @@ async function executePaidPlayTransaction(custId, staff, nowIso, dayKey, txnId) 
           bonusInfo = ` ${referrer.name} already used all 3 referrals on this card (no extra stamp).`;
         }
 
-      tx.update(referrerRef, {
+      const refUpdatedFields = {
         stamps: refNext.stamps,
         bankedFreePlays: refNext.bankedFreePlays,
         freeReady: refNext.freeReady,
@@ -2239,7 +2247,9 @@ async function executePaidPlayTransaction(custId, staff, nowIso, dayKey, txnId) 
         recentHistory: nextRefHistory,
         unreadPopups: refPopups.slice(-20),
         updatedAt: nowIso
-      });
+      };
+      updatedReferrerSnapshot = { ...referrer, ...refUpdatedFields };
+      tx.update(referrerRef, refUpdatedFields);
       tx.delete(doc(db, 'customers', referrer.id, 'pendingReferrals', cust.id));
     }
 
@@ -2261,10 +2271,16 @@ async function executePaidPlayTransaction(custId, staff, nowIso, dayKey, txnId) 
     }, { merge: true });
   });
 
-  if (updatedCustomerSnapshot) {
-    await saveCustomersToOfflineDirectory([updatedCustomerSnapshot], false);
+  const toCache = [];
+  if (updatedCustomerSnapshot) toCache.push(updatedCustomerSnapshot);
+  if (updatedReferrerSnapshot) {
+    toCache.push(updatedReferrerSnapshot);
+    state.staffLookupCache[updatedReferrerSnapshot.id] = updatedReferrerSnapshot;
   }
-  return { updatedCustomerSnapshot, createdMainTxn, bonusGrantedToReferrer, bonusInfo };
+  if (toCache.length > 0) {
+    await saveCustomersToOfflineDirectory(toCache, false);
+  }
+  return { updatedCustomerSnapshot, updatedReferrerSnapshot, createdMainTxn, bonusGrantedToReferrer, bonusInfo };
 }
 
 async function queueOfflineStampAction(cust, staff, nowIso, dayKey, txnId, { clearScanned = true } = {}) {
@@ -3524,6 +3540,7 @@ window.viewCustomerDetailAdmin = async (memberId) => {
             <h3 class="text-base font-black text-slate-900">${escapeHtml(c.name)}</h3>
             <p class="text-xs font-mono text-indigo-600">${escapeHtml(c.id)} • ${escapeHtml(c.mobile)}</p>
             <p class="text-[11px] font-mono font-bold text-amber-700 mt-0.5">Pass PIN: ${escapeHtml(c.passPin || 'Not saved')}</p>
+            ${c.referredBy ? `<p class="text-[11px] font-bold text-emerald-700 mt-0.5">Referred By: ${escapeHtml(c.referredBy)} (${c.referredByRewarded ? 'Rewarded' : 'Pending 1st Play'})</p>` : ''}
           </div>
         </div>
         <button onclick="closeModal()" class="p-1.5 rounded-xl bg-slate-100 text-slate-500">${ICONS.x}</button>
